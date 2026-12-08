@@ -20,15 +20,16 @@ export interface DagNode {
   isMerge: boolean;
 }
 
-const LANE_WIDTH = 24;
-const ROW_HEIGHT = 40;
-const NODE_RADIUS = 6;
-const GRAPH_LEFT_PAD = 16;
+const LANE_WIDTH = 18;
+const ROW_HEIGHT = 32;
+const NODE_RADIUS = 5;
+const GRAPH_LEFT_PAD = 14;
 
 export const GRAPH_CONSTANTS = {
   LANE_WIDTH,
   ROW_HEIGHT,
   NODE_RADIUS,
+  GRAPH_LEFT_PAD,
 };
 
 /**
@@ -61,6 +62,7 @@ export function buildDag(
 
   const activeLanes: (string | null)[] = []; // lane index → expected OID
   const laneAssignment = new Map<string, number>();
+  const loadedOids = new Set(unique.map((c) => c.oid));
 
   function getFreeLane(preferLane0 = false): number {
     if (preferLane0) {
@@ -79,12 +81,14 @@ export function buildDag(
   for (const commit of unique) {
     const oid = commit.oid;
 
-    // Find if any lane is expecting this commit
+    // Find if any lane is expecting this commit. Several lanes can expect the
+    // same commit (two children share a parent): keep the leftmost and free the
+    // others so the graph does not keep widening.
     let lane = -1;
     for (let i = 0; i < activeLanes.length; i++) {
       if (activeLanes[i] === oid) {
-        lane = i;
-        break;
+        if (lane === -1) lane = i;
+        else activeLanes[i] = null;
       }
     }
 
@@ -104,13 +108,15 @@ export function buildDag(
 
     const firstParentOid = commit.parents.nodes[0]?.oid ?? null;
 
-    // This lane now expects the first parent
-    activeLanes[lane] = firstParentOid;
+    // This lane now expects the first parent, unless that parent is outside the
+    // loaded window (date range / pagination): then the lane ends here and is free.
+    activeLanes[lane] = firstParentOid && loadedOids.has(firstParentOid) ? firstParentOid : null;
 
     // For merge commits, the non-first parents each get their own lane
     // (or reuse an existing one if already tracked)
     for (let p = 1; p < commit.parents.nodes.length; p++) {
       const pOid = commit.parents.nodes[p]!.oid;
+      if (!loadedOids.has(pOid)) continue; // never reserve a lane for a parent we will not draw
       // Check if this parent is already expected by some lane
       const existingLane = activeLanes.indexOf(pOid);
       if (existingLane === -1) {
@@ -120,6 +126,9 @@ export function buildDag(
       }
       // If already tracked, that lane will pick it up naturally
     }
+
+    // Trim trailing free lanes so later allocations stay as far left as possible
+    while (activeLanes.length > 1 && activeLanes[activeLanes.length - 1] === null) activeLanes.pop();
   }
 
   // Build DagNode array with coordinates
@@ -150,7 +159,7 @@ export function buildDag(
  */
 export function calcGraphWidth(nodes: DagNode[]): number {
   const maxLane = nodes.reduce((m, n) => Math.max(m, n.lane), 0);
-  return (maxLane + 1) * LANE_WIDTH + GRAPH_LEFT_PAD + NODE_RADIUS + 8;
+  return (maxLane + 1) * LANE_WIDTH + GRAPH_LEFT_PAD + NODE_RADIUS + 4;
 }
 
 /**

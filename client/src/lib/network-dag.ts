@@ -3,6 +3,7 @@
 // Reconstructs deleted feature branches from merge commit topology + PR data
 
 import type { CommitNode } from './api.js';
+import { laneColor } from './graph-theme.js';
 
 export interface NetworkNode {
   oid: string;
@@ -32,6 +33,8 @@ export interface NetworkEdge {
   y2: number;
   color: string;
   isCrossLane: boolean;
+  /** Lane index the edge belongs to (used for hover/solo highlighting). */
+  lanes?: [number, number];
 }
 
 export interface NetworkLayout {
@@ -49,13 +52,10 @@ const MIN_X_GAP = 28;
 const NODE_PADDING_LEFT = 20;
 const NODE_PADDING_RIGHT = 40;
 
-const LANE_COLORS = [
-  '#58a6ff', '#3fb950', '#bc8cff', '#d29922',
-  '#f85149', '#39d353', '#ff7b72', '#79c0ff',
-];
+export const NETWORK_LAYOUT = { LANE_HEIGHT, LANE_PADDING_TOP, MIN_X_GAP, NODE_PADDING_LEFT };
 
 export function getLaneColor(lane: number): string {
-  return LANE_COLORS[lane % LANE_COLORS.length] ?? '#58a6ff';
+  return laneColor(lane);
 }
 
 /**
@@ -561,6 +561,13 @@ export function buildNetworkLayout(
         }
       }
     }
+  }
+
+  // Annotate each edge with the lanes it connects (for hover/solo highlighting).
+  for (const e of edges) {
+    const a = nodeByKey.get(e.sourceKey);
+    const b = nodeByKey.get(e.targetKey);
+    if (a && b) e.lanes = [a.lane, b.lane];
   }
 
   return {
