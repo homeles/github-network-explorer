@@ -10,6 +10,7 @@ import CommitDetail from '../components/CommitDetail.js';
 import BranchSelector from '../components/BranchSelector.js';
 import { useDateRange } from '../contexts/DateRangeContext.js';
 import DateRangePicker from '../components/DateRangePicker.js';
+import Icon from '../components/Icon.js';
 
 export default function NetworkPage() {
   const { owner, repo } = useParams<{ owner: string; repo: string }>();
@@ -260,7 +261,8 @@ export default function NetworkPage() {
             fontWeight: 500,
           }}
         >
-          🔀 Network View
+          <Icon name="git-merge" size={14} />
+          Network View
           {commits.length > 0 && (
             <span style={{ color: '#8b949e', fontWeight: 400 }}>
               · {commits.length} commits
@@ -278,9 +280,9 @@ export default function NetworkPage() {
               fontSize: '0.8125rem',
             }}
           >
-            <span title="Stars">⭐ {overview.stargazerCount.toLocaleString()}</span>
-            <span title="Forks">🍴 {overview.forkCount.toLocaleString()}</span>
-            <span title="Watchers">👁 {overview.watcherCount.toLocaleString()}</span>
+            <span title="Stars" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="star" size={16} /> {overview.stargazerCount.toLocaleString()}</span>
+            <span title="Forks" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="repo-forked" size={16} /> {overview.forkCount.toLocaleString()}</span>
+            <span title="Watchers" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="eye" size={16} /> {overview.watcherCount.toLocaleString()}</span>
             {overview.isPrivate && (
               <span
                 style={{
@@ -382,7 +384,7 @@ export default function NetworkPage() {
                 color: '#f85149',
               }}
             >
-              <span style={{ fontSize: '1.5rem' }}>⚠</span>
+              <Icon name="alert" size={24} />
               <span style={{ fontSize: '0.875rem' }}>
                 Failed to load network graph: {(error as Error).message}
               </span>

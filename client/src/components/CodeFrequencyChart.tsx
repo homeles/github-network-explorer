@@ -21,8 +21,8 @@ export default function CodeFrequencyChart({ data }: Props) {
 
     const container = containerRef.current;
     const width = container.clientWidth;
-    const height = 400;
-    const margin = { top: 20, right: 20, bottom: 60, left: 60 };
+    const height = 380;
+    const margin = { top: 12, right: 16, bottom: 36, left: 60 };
     const innerWidth = width - margin.left - margin.right;
     const innerHeight = height - margin.top - margin.bottom;
 
@@ -40,30 +40,62 @@ export default function CodeFrequencyChart({ data }: Props) {
 
     const maxVal = d3.max(parsed, (d) => Math.max(d.additions, d.deletions)) ?? 1;
 
+    // One bar per day: additions above the zero line, deletions below.
+    // Bars (not an interpolated area) so days without commits read as empty, not as a slope.
+    const extent = d3.extent(parsed, (d) => d.date) as [Date, Date];
+    const dayMs = 86400000;
     const xScale = d3
       .scaleTime()
-      .domain(d3.extent(parsed, (d) => d.date) as [Date, Date])
+      .domain([new Date(extent[0].getTime() - dayMs / 2), new Date(extent[1].getTime() + dayMs / 2)])
       .range([0, innerWidth]);
+    const spanDaysAll = Math.max(1, (extent[1].getTime() - extent[0].getTime()) / dayMs + 1);
+    const dayWidth = innerWidth / spanDaysAll;
+    const barWidth = Math.max(2, Math.min(28, dayWidth * 0.8));
 
     const yScale = d3
       .scaleLinear()
       .domain([-maxVal * 1.1, maxVal * 1.1])
-      .range([innerHeight, 0]);
+      .range([innerHeight, 0])
+      .nice();
 
     // Grid lines
     g.append('g')
       .attr('class', 'grid')
       .call(
         d3.axisLeft(yScale)
+          .ticks(6)
           .tickSize(-innerWidth)
           .tickFormat(() => '')
       )
       .call((gg) => {
         gg.select('.domain').remove();
-        gg.selectAll('.tick line')
-          .attr('stroke', '#21262d')
-          .attr('stroke-dasharray', '3,3');
+        gg.selectAll('.tick line').attr('stroke', '#21262d');
       });
+
+    const bars = g.append('g');
+    bars
+      .selectAll('rect.add')
+      .data(parsed.filter((d) => d.additions > 0))
+      .join('rect')
+      .attr('class', 'add')
+      .attr('x', (d) => xScale(d.date) - barWidth / 2)
+      .attr('width', barWidth)
+      .attr('y', (d) => yScale(d.additions))
+      .attr('height', (d) => Math.max(1, yScale(0) - yScale(d.additions)))
+      .attr('rx', Math.min(2, barWidth / 3))
+      .attr('fill', '#3fb950');
+
+    bars
+      .selectAll('rect.del')
+      .data(parsed.filter((d) => d.deletions > 0))
+      .join('rect')
+      .attr('class', 'del')
+      .attr('x', (d) => xScale(d.date) - barWidth / 2)
+      .attr('width', barWidth)
+      .attr('y', yScale(0))
+      .attr('height', (d) => Math.max(1, yScale(-d.deletions) - yScale(0)))
+      .attr('rx', Math.min(2, barWidth / 3))
+      .attr('fill', '#f85149');
 
     // Zero line
     g.append('line')
@@ -71,47 +103,15 @@ export default function CodeFrequencyChart({ data }: Props) {
       .attr('x2', innerWidth)
       .attr('y1', yScale(0))
       .attr('y2', yScale(0))
-      .attr('stroke', '#30363d')
+      .attr('stroke', '#3d444d')
       .attr('stroke-width', 1);
-
-    // Additions area (positive)
-    const additionsArea = d3
-      .area<(typeof parsed)[0]>()
-      .x((d) => xScale(d.date))
-      .y0(yScale(0))
-      .y1((d) => yScale(d.additions))
-      .curve(d3.curveMonotoneX);
-
-    g.append('path')
-      .datum(parsed)
-      .attr('fill', '#3fb950')
-      .attr('fill-opacity', 0.3)
-      .attr('stroke', '#3fb950')
-      .attr('stroke-width', 1.5)
-      .attr('d', additionsArea);
-
-    // Deletions area (negative)
-    const deletionsArea = d3
-      .area<(typeof parsed)[0]>()
-      .x((d) => xScale(d.date))
-      .y0(yScale(0))
-      .y1((d) => yScale(-d.deletions))
-      .curve(d3.curveMonotoneX);
-
-    g.append('path')
-      .datum(parsed)
-      .attr('fill', '#f85149')
-      .attr('fill-opacity', 0.3)
-      .attr('stroke', '#f85149')
-      .attr('stroke-width', 1.5)
-      .attr('d', deletionsArea);
 
     // X axis
     const spanDays = parsed.length > 1
       ? (parsed[parsed.length - 1].date.getTime() - parsed[0].date.getTime()) / 86400000
       : 0;
 
-    // Adaptive tick format and count based on date span
+    // Adaptive tick format and count based on date span and available width
     let tickFmt: string;
     let tickCount: number;
     if (spanDays <= 14) {
@@ -127,24 +127,22 @@ export default function CodeFrequencyChart({ data }: Props) {
       tickFmt = '%b %Y';
       tickCount = Math.min(Math.ceil(spanDays / 30), 12); // ~monthly ticks
     }
+    tickCount = Math.max(2, Math.min(tickCount, Math.floor(innerWidth / 80)));
 
     g.append('g')
       .attr('transform', `translate(0,${innerHeight})`)
       .call(
         d3.axisBottom(xScale)
           .ticks(tickCount)
+          .tickSize(0)
+          .tickPadding(10)
           .tickFormat((d) => d3.timeFormat(tickFmt)(d as Date))
       )
       .call((gg) => {
-        gg.select('.domain').attr('stroke', '#30363d');
-        gg.selectAll('.tick line').attr('stroke', '#30363d');
+        gg.select('.domain').remove();
         gg.selectAll('.tick text')
-          .attr('fill', '#8b949e')
-          .attr('font-size', '0.75rem')
-          .attr('text-anchor', 'end')
-          .attr('transform', 'rotate(-45)')
-          .attr('dx', '-0.5em')
-          .attr('dy', '0.25em');
+          .attr('fill', '#9198a1')
+          .attr('font-size', '12px');
       });
 
     // Y axis
@@ -152,41 +150,42 @@ export default function CodeFrequencyChart({ data }: Props) {
       .call(
         d3.axisLeft(yScale)
           .ticks(6)
+          .tickSize(0)
+          .tickPadding(8)
           .tickFormat((d) => {
             const v = Number(d);
-            return v < 0 ? `-${Math.abs(v).toLocaleString()}` : v.toLocaleString();
+            const abs = d3.format('~s')(Math.abs(v));
+            return v < 0 ? `-${abs}` : v > 0 ? `+${abs}` : '0';
           })
       )
       .call((gg) => {
-        gg.select('.domain').attr('stroke', '#30363d');
-        gg.selectAll('.tick line').attr('stroke', '#30363d');
-        gg.selectAll('.tick text').attr('fill', '#8b949e').attr('font-size', '0.75rem');
+        gg.select('.domain').remove();
+        gg.selectAll('.tick text').attr('fill', '#9198a1').attr('font-size', '12px');
       });
 
     // Y axis label
     g.append('text')
       .attr('transform', 'rotate(-90)')
       .attr('x', -innerHeight / 2)
-      .attr('y', -48)
+      .attr('y', -46)
       .attr('text-anchor', 'middle')
-      .attr('fill', '#8b949e')
-      .attr('font-size', '0.75rem')
+      .attr('fill', '#9198a1')
+      .attr('font-size', '12px')
       .text('Lines changed');
 
+    // Hover guide
+    const guide = g
+      .append('rect')
+      .attr('y', 0)
+      .attr('height', innerHeight)
+      .attr('width', Math.max(barWidth + 4, 6))
+      .attr('rx', 3)
+      .attr('fill', 'rgba(177, 186, 196, 0.08)')
+      .attr('pointer-events', 'none')
+      .style('opacity', '0');
+
     // Tooltip
-    const tooltip = d3
-      .select(container)
-      .append('div')
-      .style('position', 'absolute')
-      .style('background', '#161b22')
-      .style('border', '1px solid #30363d')
-      .style('border-radius', '6px')
-      .style('padding', '8px 12px')
-      .style('font-size', '0.8125rem')
-      .style('color', '#dfe2eb')
-      .style('pointer-events', 'none')
-      .style('opacity', '0')
-      .style('z-index', '10');
+    const tooltip = d3.select(container).append('div').attr('class', 'gx-tooltip');
 
     // Overlay for mouse events
     const bisect = d3.bisector((d: (typeof parsed)[0]) => d.date).left;
@@ -204,19 +203,25 @@ export default function CodeFrequencyChart({ data }: Props) {
         const d = !d1 || (x0.getTime() - d0.date.getTime() < d1.date.getTime() - x0.getTime()) ? d0 : d1;
         if (!d) return;
         const net = d.additions - d.deletions;
+        const gw = Math.max(barWidth + 4, 6);
+        guide.attr('x', xScale(d.date) - gw / 2).style('opacity', '1');
+        const tipX = event.offsetX + 16;
         tooltip
           .style('opacity', '1')
-          .style('left', `${event.offsetX + 16}px`)
+          .style('left', `${tipX > width - 220 ? event.offsetX - 200 : tipX}px`)
           .style('top', `${event.offsetY - 8}px`)
           .html(
-            `<div style="font-weight:600;margin-bottom:4px">${d3.timeFormat('%b %d, %Y')(d.date)}</div>` +
+            `<div style="font-weight:600;margin-bottom:4px">${d3.timeFormat('%a, %b %d, %Y')(d.date)}</div>` +
             `<div style="color:#3fb950">+${d.additions.toLocaleString()} additions</div>` +
             `<div style="color:#f85149">-${d.deletions.toLocaleString()} deletions</div>` +
             `<div style="color:${net >= 0 ? '#3fb950' : '#f85149'}">net ${net >= 0 ? '+' : ''}${net.toLocaleString()}</div>` +
-            `<div style="color:#8b949e">${d.commitCount} commit${d.commitCount !== 1 ? 's' : ''}</div>`
+            `<div style="color:#9198a1">${d.commitCount} commit${d.commitCount !== 1 ? 's' : ''}</div>`
           );
       })
-      .on('mouseleave', () => tooltip.style('opacity', '0'));
+      .on('mouseleave', () => {
+        tooltip.style('opacity', '0');
+        guide.style('opacity', '0');
+      });
 
     return () => {
       tooltip.remove();
@@ -227,7 +232,7 @@ export default function CodeFrequencyChart({ data }: Props) {
     <div ref={containerRef} style={{ position: 'relative', width: '100%' }}>
       <svg ref={svgRef} style={{ display: 'block' }} />
       {data.length === 0 && (
-        <div style={{ padding: '2rem', textAlign: 'center', color: '#8b949e' }}>
+        <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
           No time series data available
         </div>
       )}

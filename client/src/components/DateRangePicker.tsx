@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { useDateRange, TIME_RANGE_LABELS } from '../contexts/DateRangeContext.js';
 import type { TimeRange } from '../contexts/DateRangeContext.js';
+import Icon from './Icon.js';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -288,10 +289,10 @@ export default function DateRangePicker() {
           boxSizing: 'border-box',
         }}
       >
-        <span aria-hidden="true" style={{ fontSize: '0.875rem' }}>📅</span>
+        <Icon name="calendar" size={16} color="var(--text-muted)" />
         {buttonLabel}
         {timeRange !== 'all' && (
-          <span style={{ fontSize: '0.6rem', color: '#8b949e', marginLeft: 2 }}>▾</span>
+          <Icon name="triangle-down" size={16} color="var(--text-muted)" style={{ marginLeft: -2, marginRight: -4 }} />
         )}
       </button>
 

@@ -4,200 +4,110 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
 import type { BranchInfo, TagInfo } from '../lib/api.js';
 import { useUpdateSearchParams } from '../hooks/useUrlParams.js';
+import Icon from '../components/Icon.js';
+import {
+  PageHeader,
+  Tabs,
+  Segmented,
+  LoadingState,
+  EmptyState,
+  Avatar,
+  RelativeTime,
+} from '../components/ui.js';
 
 type SortMode = 'updated' | 'name' | 'ahead';
 type TabMode = 'branches' | 'tags';
 
-function timeAgo(dateStr: string): string {
-  if (!dateStr) return '';
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return `${months}mo ago`;
-  return `${Math.floor(months / 12)}y ago`;
-}
+const COLS = {
+  name: { flex: '0 1 320px', minWidth: 160 },
+  updated: { flex: '0 0 150px' },
+  last: { flex: '0 0 200px' },
+} as const;
 
-function AheadBehindBar({ aheadBy, behindBy }: { aheadBy: number; behindBy: number }) {
+/** Behind (left, red) and ahead (right, green) bars around a centre line, as on GitHub's branches page. */
+function AheadBehindBar({ aheadBy, behindBy, max }: { aheadBy: number; behindBy: number; max: number }) {
   if (aheadBy === 0 && behindBy === 0) {
     return (
-      <span style={{ color: '#3fb950', fontSize: '0.75rem' }}>up to date</span>
+      <span className="gx-label" data-tone="neutral" style={{ height: 20 }}>
+        <Icon name="check" size={12} /> up to date
+      </span>
     );
   }
-
-  const maxVal = Math.max(aheadBy, behindBy, 1);
-  const aheadPct = Math.min((aheadBy / maxVal) * 100, 100);
-  const behindPct = Math.min((behindBy / maxVal) * 100, 100);
-
+  // Square-root scale keeps small counts visible next to large ones.
+  const scale = (n: number) => (n <= 0 ? 0 : Math.max(8, Math.round((Math.sqrt(n) / Math.sqrt(Math.max(max, 1))) * 100)));
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
-      {behindBy > 0 && (
-        <span style={{ color: '#f85149', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
-          ↓{behindBy}
-        </span>
-      )}
-      <div
-        style={{
-          width: 60,
-          height: 6,
-          background: '#21262d',
-          borderRadius: 3,
-          overflow: 'hidden',
-          display: 'flex',
-        }}
-      >
-        {behindBy > 0 && (
-          <div
-            style={{
-              width: `${behindPct}%`,
-              background: '#f85149',
-              borderRadius: '3px 0 0 3px',
-            }}
-          />
-        )}
-        {aheadBy > 0 && (
-          <div
-            style={{
-              width: `${aheadPct}%`,
-              background: '#3fb950',
-              borderRadius: behindBy === 0 ? 3 : '0 3px 3px 0',
-              marginLeft: behindBy > 0 ? 0 : 'auto',
-            }}
-          />
-        )}
+    <div
+      style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', width: 180, fontSize: 12, fontVariantNumeric: 'tabular-nums' }}
+      title={`${behindBy} behind · ${aheadBy} ahead of the default branch`}
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', paddingRight: 3, borderRight: '1px solid var(--border-primary)' }}>
+        <span style={{ color: behindBy ? 'var(--text-secondary)' : 'var(--text-muted)', lineHeight: '16px' }}>{behindBy}</span>
+        <div style={{ height: 4, width: `${scale(behindBy)}%`, background: '#6e7681', borderRadius: '2px 0 0 2px' }} />
       </div>
-      {aheadBy > 0 && (
-        <span style={{ color: '#3fb950', fontSize: '0.75rem', whiteSpace: 'nowrap' }}>
-          ↑{aheadBy}
-        </span>
-      )}
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', paddingLeft: 3 }}>
+        <span style={{ color: aheadBy ? 'var(--text-secondary)' : 'var(--text-muted)', lineHeight: '16px' }}>{aheadBy}</span>
+        <div style={{ height: 4, width: `${scale(aheadBy)}%`, background: 'var(--success-fg)', borderRadius: '0 2px 2px 0' }} />
+      </div>
     </div>
   );
 }
 
 function BranchRow({
   branch,
+  maxDiff,
   onNavigate,
 }: {
   branch: BranchInfo;
+  maxDiff: number;
   onNavigate: (name: string) => void;
 }) {
+  const author = branch.lastCommitAuthor.login ?? branch.lastCommitAuthor.name ?? '';
   return (
     <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '0.75rem',
-        padding: '0.75rem 1rem',
-        borderBottom: '1px solid #21262d',
-        cursor: 'pointer',
-        transition: 'background 0.1s',
-      }}
+      className="gx-row"
+      data-interactive="true"
+      role="link"
+      tabIndex={0}
+      title={`Open ${branch.name} in the commit graph`}
       onClick={() => onNavigate(branch.name)}
-      onMouseOver={(e) => {
-        (e.currentTarget as HTMLDivElement).style.background = '#161b22';
-      }}
-      onMouseOut={(e) => {
-        (e.currentTarget as HTMLDivElement).style.background = 'transparent';
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') onNavigate(branch.name);
       }}
     >
       {/* Branch name + badges */}
-      <div style={{ flex: '0 0 220px', minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
-          <span
-            style={{
-              fontFamily: 'monospace',
-              fontSize: '0.875rem',
-              color: '#58a6ff',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              maxWidth: 180,
-            }}
-          >
-            {branch.name}
+      <div style={{ ...COLS.name, display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+        <span className="gx-chip" title={branch.name} style={{ maxWidth: '100%', fontSize: 13 }}>
+          {branch.name}
+        </span>
+        {branch.isDefault && (
+          <span className="gx-label" data-tone="accent" style={{ height: 20 }}>default</span>
+        )}
+        {branch.isProtected && (
+          <span className="gx-label" data-tone="neutral" style={{ height: 20 }} title="Protected branch">
+            <Icon name="shield-lock" size={12} /> protected
           </span>
-          {branch.isDefault && (
-            <span
-              style={{
-                background: 'rgba(88,166,255,0.15)',
-                color: '#58a6ff',
-                borderRadius: 12,
-                padding: '1px 6px',
-                fontSize: '0.6875rem',
-                fontWeight: 600,
-              }}
-            >
-              default
-            </span>
-          )}
-          {branch.isProtected && (
-            <span
-              style={{
-                background: 'rgba(248,81,73,0.12)',
-                color: '#f85149',
-                borderRadius: 12,
-                padding: '1px 6px',
-                fontSize: '0.6875rem',
-                fontWeight: 600,
-              }}
-            >
-              protected
-            </span>
-          )}
-        </div>
+        )}
       </div>
-
       {/* Last commit */}
       <div
-        style={{
-          flex: 1,
-          minWidth: 0,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-          color: '#8b949e',
-          fontSize: '0.8125rem',
-        }}
+        style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-secondary)', fontSize: 13 }}
+        title={branch.lastCommitMessage}
       >
         {branch.lastCommitMessage.split('\n')[0]}
       </div>
-
       {/* Author + age */}
-      <div
-        style={{
-          flex: '0 0 140px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.375rem',
-          justifyContent: 'flex-end',
-        }}
-      >
+      <div style={{ ...COLS.updated, display: 'flex', alignItems: 'center', gap: '0.5rem', justifyContent: 'flex-end', color: 'var(--text-muted)', fontSize: 12 }}>
         {branch.lastCommitAuthor.avatarUrl && (
-          <img
-            src={branch.lastCommitAuthor.avatarUrl}
-            alt={branch.lastCommitAuthor.login ?? branch.lastCommitAuthor.name ?? ''}
-            style={{
-              width: 20,
-              height: 20,
-              borderRadius: '50%',
-              border: '1px solid #30363d',
-            }}
-          />
+          <span title={author} style={{ display: 'inline-flex' }}>
+            <Avatar src={branch.lastCommitAuthor.avatarUrl} alt={author} size={20} />
+          </span>
         )}
-        <span style={{ color: '#8b949e', fontSize: '0.75rem' }}>
-          {timeAgo(branch.lastCommitDate)}
-        </span>
+        <RelativeTime date={branch.lastCommitDate} />
       </div>
-
       {/* Ahead/behind */}
-      <div style={{ flex: '0 0 140px', display: 'flex', justifyContent: 'flex-end' }}>
+      <div style={{ ...COLS.last, display: 'flex', justifyContent: 'flex-end' }}>
         {!branch.isDefault && (
-          <AheadBehindBar aheadBy={branch.aheadBy} behindBy={branch.behindBy} />
+          <AheadBehindBar aheadBy={branch.aheadBy} behindBy={branch.behindBy} max={maxDiff} />
         )}
       </div>
     </div>
@@ -207,90 +117,41 @@ function BranchRow({
 function TagRow({ tag }: { tag: TagInfo }) {
   const date = tag.taggerDate ?? tag.committedDate;
   const authorLogin = tag.author.login ?? tag.author.name ?? '';
+  const message = tag.message?.split('\n')[0] ?? tag.commitMessage.split('\n')[0];
   return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: '0.75rem',
-        padding: '0.75rem 1rem',
-        borderBottom: '1px solid #21262d',
-      }}
-    >
+    <div className="gx-row">
       {/* Tag icon + name */}
-      <div style={{ flex: '0 0 220px', minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-          <span style={{ fontSize: '0.875rem' }}>🏷️</span>
-          <span
-            style={{
-              fontFamily: 'monospace',
-              fontSize: '0.875rem',
-              color: '#58a6ff',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              maxWidth: 170,
-            }}
-          >
-            {tag.name}
-          </span>
-        </div>
-      </div>
-
-      {/* Commit message */}
-      <div
-        style={{
-          flex: 1,
-          minWidth: 0,
-          overflow: 'hidden',
-          textOverflow: 'ellipsis',
-          whiteSpace: 'nowrap',
-          color: '#8b949e',
-          fontSize: '0.8125rem',
-        }}
-      >
-        {(tag.message?.split('\n')[0] ?? tag.commitMessage.split('\n')[0])}
-      </div>
-
-      {/* Author + age */}
-      <div
-        style={{
-          flex: '0 0 140px',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.375rem',
-          justifyContent: 'flex-end',
-        }}
-      >
-        {tag.author.avatarUrl && (
-          <img
-            src={tag.author.avatarUrl}
-            alt={authorLogin}
-            style={{
-              width: 20,
-              height: 20,
-              borderRadius: '50%',
-              border: '1px solid #30363d',
-            }}
-          />
-        )}
-        <span style={{ color: '#8b949e', fontSize: '0.75rem' }}>
-          {timeAgo(date)}
+      <div style={{ ...COLS.name, display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+        <span style={{ color: 'var(--text-muted)', display: 'inline-flex' }}>
+          <Icon name="tag" size={16} />
+        </span>
+        <span
+          title={tag.name}
+          style={{ fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+        >
+          {tag.name}
         </span>
       </div>
-
+      {/* Commit message */}
+      <div
+        style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--text-secondary)', fontSize: 13 }}
+        title={message}
+      >
+        {message}
+      </div>
+      {/* Author + age */}
+      <div style={{ ...COLS.updated, display: 'flex', alignItems: 'center', gap: '0.5rem', justifyContent: 'flex-end', color: 'var(--text-muted)', fontSize: 12 }}>
+        {tag.author.avatarUrl && (
+          <span title={authorLogin} style={{ display: 'inline-flex' }}>
+            <Avatar src={tag.author.avatarUrl} alt={authorLogin} size={20} />
+          </span>
+        )}
+        <RelativeTime date={date} />
+      </div>
       {/* Commit SHA */}
-      <div style={{ flex: '0 0 140px', display: 'flex', justifyContent: 'flex-end' }}>
-        <span
-          style={{
-            fontFamily: 'monospace',
-            fontSize: '0.75rem',
-            color: '#58a6ff',
-            background: 'rgba(88,166,255,0.1)',
-            borderRadius: 4,
-            padding: '1px 5px',
-          }}
-        >
+      <div style={{ ...COLS.last, display: 'flex', justifyContent: 'flex-end' }}>
+        <span className="gx-chip" data-tone="neutral" title={tag.commitOid}>
+          <Icon name="git-commit" size={12} />
           {tag.commitAbbreviatedOid}
         </span>
       </div>
@@ -340,19 +201,7 @@ export default function BranchesPage() {
   });
 
   if (!owner || !repo) {
-    return (
-      <div
-        style={{
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: '#8b949e',
-        }}
-      >
-        Repository not specified
-      </div>
-    );
+    return <EmptyState icon="repo" title="Repository not specified" />;
   }
 
   function handleNavigate(branchName: string) {
@@ -382,219 +231,107 @@ export default function BranchesPage() {
   const error = activeTab === 'branches' ? branchesError : tagsError;
   const isEmpty = activeTab === 'branches' ? filteredBranches.length === 0 : filteredTags.length === 0;
 
-  return (
-    <div
-      style={{
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        background: '#0d1117',
-        overflow: 'hidden',
-      }}
-    >
-      {/* Toolbar */}
-      <div
-        style={{
-          padding: '0.75rem 1rem',
-          borderBottom: '1px solid #21262d',
-          background: '#161b22',
-          flexShrink: 0,
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem',
-          flexWrap: 'wrap',
-        }}
-      >
-        <span style={{ fontSize: '1rem', marginRight: '0.25rem' }}>🌿</span>
-        <span style={{ color: '#dfe2eb', fontWeight: 600, fontSize: '0.9375rem' }}>
-          Branches
-        </span>
-        <span style={{ color: '#8b949e', fontSize: '0.875rem' }}>
-          {owner}/{repo}
-        </span>
+  const maxDiff = Math.max(1, ...filteredBranches.filter((b) => !b.isDefault).flatMap((b) => [b.aheadBy, b.behindBy]));
+  const noun = activeTab === 'branches' ? 'branch' : 'tag';
+  const shownCount = activeTab === 'branches' ? filteredBranches.length : filteredTags.length;
 
-        {/* Search bar */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.375rem',
-            background: '#0d1117',
-            border: '1px solid #30363d',
-            borderRadius: 6,
-            padding: '0.25rem 0.5rem',
-            marginLeft: '0.5rem',
-          }}
-        >
-          <svg width="14" height="14" viewBox="0 0 16 16" fill="#8b949e">
-            <path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z" />
-          </svg>
+  return (
+    <div className="gx-page">
+      <PageHeader icon="git-branch" title="Branches & tags" subtitle={`${owner}/${repo}`}>
+        <label className="gx-input" title={`Filter ${activeTab} by name`}>
+          <Icon name="search" size={16} />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search..."
-            style={{
-              background: 'transparent',
-              border: 'none',
-              outline: 'none',
-              color: '#dfe2eb',
-              fontSize: '0.8125rem',
-              width: 140,
-            }}
+            placeholder={`Search ${activeTab}…`}
+            aria-label={`Search ${activeTab}`}
           />
-        </div>
-
-        <div style={{ flexGrow: 1 }} />
-
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              title="Clear search"
+              style={{ border: 0, background: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
+            >
+              <Icon name="x" size={16} />
+            </button>
+          )}
+        </label>
         {/* Sort controls (branches only) */}
         {activeTab === 'branches' && (
-          <>
-            <span style={{ color: '#8b949e', fontSize: '0.8125rem' }}>Sort:</span>
-            {(['updated', 'name', 'ahead'] as SortMode[]).map((mode) => (
-              <button
-                key={mode}
-                onClick={() => setSortMode(mode)}
-                style={{
-                  background: sortMode === mode ? 'rgba(88,166,255,0.15)' : 'transparent',
-                  border: `1px solid ${sortMode === mode ? '#58a6ff' : '#30363d'}`,
-                  borderRadius: 6,
-                  color: sortMode === mode ? '#58a6ff' : '#8b949e',
-                  padding: '0.25rem 0.625rem',
-                  fontSize: '0.8125rem',
-                  cursor: 'pointer',
-                }}
-              >
-                {mode === 'updated' ? 'Recent' : mode === 'name' ? 'Name' : 'Ahead'}
-              </button>
-            ))}
-          </>
+          <Segmented<SortMode>
+            label="Sort branches"
+            value={sortMode}
+            onChange={setSortMode}
+            options={[
+              { value: 'updated', label: 'Recent' },
+              { value: 'name', label: 'Name' },
+              { value: 'ahead', label: 'Ahead' },
+            ]}
+          />
         )}
-      </div>
+      </PageHeader>
 
-      {/* Tabs */}
-      <div
-        style={{
-          display: 'flex',
-          gap: 0,
-          borderBottom: '1px solid #21262d',
-          background: '#161b22',
-          flexShrink: 0,
-          padding: '0 1rem',
-        }}
-      >
-        {(['branches', 'tags'] as TabMode[]).map((tab) => (
-          <button
-            key={tab}
-            onClick={() => setActiveTab(tab)}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              borderBottom: activeTab === tab ? '2px solid #58a6ff' : '2px solid transparent',
-              color: activeTab === tab ? '#dfe2eb' : '#8b949e',
-              padding: '0.625rem 0.875rem',
-              fontSize: '0.875rem',
-              cursor: 'pointer',
-              fontWeight: activeTab === tab ? 600 : 400,
-              transition: 'color 0.15s',
-              textTransform: 'capitalize',
-            }}
-          >
-            {tab === 'branches' ? '🌿 Branches' : '🏷️ Tags'}
-          </button>
-        ))}
-      </div>
-
-      {/* Column headers */}
-      {!isLoading && !error && !isEmpty && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.75rem',
-            padding: '0.5rem 1rem',
-            borderBottom: '1px solid #21262d',
-            background: '#161b22',
-            flexShrink: 0,
-          }}
-        >
-          <div style={{ flex: '0 0 220px', color: '#8b949e', fontSize: '0.75rem', fontWeight: 600 }}>
-            {activeTab === 'branches' ? 'BRANCH' : 'TAG'}
-          </div>
-          <div style={{ flex: 1, color: '#8b949e', fontSize: '0.75rem', fontWeight: 600 }}>
-            {activeTab === 'branches' ? 'LAST COMMIT' : 'MESSAGE'}
-          </div>
-          <div style={{ flex: '0 0 140px', color: '#8b949e', fontSize: '0.75rem', fontWeight: 600, textAlign: 'right' }}>
-            UPDATED
-          </div>
-          <div style={{ flex: '0 0 140px', color: '#8b949e', fontSize: '0.75rem', fontWeight: 600, textAlign: 'right' }}>
-            {activeTab === 'branches' ? 'AHEAD / BEHIND' : 'COMMIT'}
-          </div>
-        </div>
-      )}
+      <Tabs<TabMode>
+        label="Branches or tags"
+        value={activeTab}
+        onChange={setActiveTab}
+        items={[
+          { id: 'branches', label: 'Branches', icon: 'git-branch', count: branches ? filteredBranches.length : undefined },
+          { id: 'tags', label: 'Tags', icon: 'tag', count: tags ? filteredTags.length : undefined },
+        ]}
+      />
 
       {/* Content */}
-      <div style={{ flex: 1, overflow: 'auto' }}>
+      <div className="gx-scroll">
         {isLoading ? (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              height: '200px',
-              gap: '0.75rem',
-              color: '#8b949e',
-            }}
-          >
-            <div
-              style={{
-                width: 20,
-                height: 20,
-                border: '2px solid #30363d',
-                borderTopColor: '#58a6ff',
-                borderRadius: '50%',
-                animation: 'spin 0.8s linear infinite',
-              }}
-            />
-            Loading {activeTab}...
-            <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-          </div>
+          <LoadingState label={`Loading ${activeTab}…`} />
         ) : error ? (
-          <div
-            style={{
-              padding: '2rem',
-              color: '#f85149',
-              textAlign: 'center',
-              fontSize: '0.875rem',
-            }}
-          >
-            {error instanceof Error ? error.message : `Failed to load ${activeTab}`}
-          </div>
+          <EmptyState
+            icon="alert"
+            tone="danger"
+            title={`Couldn't load ${activeTab}`}
+            description={error instanceof Error ? error.message : `Failed to load ${activeTab}`}
+          />
         ) : isEmpty ? (
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              height: '200px',
-              gap: '0.5rem',
-              color: '#8b949e',
-            }}
-          >
-            <span style={{ fontSize: '2rem' }}>{activeTab === 'branches' ? '🌿' : '🏷️'}</span>
-            <span style={{ fontSize: '0.9375rem' }}>
-              {searchQuery ? `No ${activeTab} matching "${searchQuery}"` : `No ${activeTab} found`}
-            </span>
+          <div className="gx-box">
+            <EmptyState
+              icon={activeTab === 'branches' ? 'git-branch' : 'tag'}
+              title={searchQuery ? `No ${activeTab} matching "${searchQuery}"` : `No ${activeTab} found`}
+              description={
+                searchQuery
+                  ? 'Try a different name, or clear the search.'
+                  : activeTab === 'tags'
+                    ? 'This repository has no tags yet.'
+                    : undefined
+              }
+            />
           </div>
-        ) : activeTab === 'branches' ? (
-          filteredBranches.map((branch) => (
-            <BranchRow key={branch.name} branch={branch} onNavigate={handleNavigate} />
-          ))
         ) : (
-          filteredTags.map((tag) => (
-            <TagRow key={tag.name} tag={tag} />
-          ))
+          <div className="gx-box">
+            {/* Column headers */}
+            <div className="gx-box-header">
+              <div style={COLS.name}>{activeTab === 'branches' ? 'Branch' : 'Tag'}</div>
+              <div style={{ flex: 1 }}>{activeTab === 'branches' ? 'Last commit' : 'Message'}</div>
+              <div style={{ ...COLS.updated, textAlign: 'right' }}>Updated</div>
+              <div style={{ ...COLS.last, textAlign: 'right' }}>
+                {activeTab === 'branches' ? 'Behind | Ahead' : 'Commit'}
+              </div>
+            </div>
+            {activeTab === 'branches'
+              ? filteredBranches.map((branch) => (
+                  <BranchRow key={branch.name} branch={branch} maxDiff={maxDiff} onNavigate={handleNavigate} />
+                ))
+              : filteredTags.map((tag) => <TagRow key={tag.name} tag={tag} />)}
+          </div>
+        )}
+        {!isLoading && !error && !isEmpty && (
+          <p style={{ margin: '0.75rem 0 0', color: 'var(--text-muted)', fontSize: 12 }}>
+            {shownCount.toLocaleString()} {noun}
+            {shownCount !== 1 ? (noun === 'branch' ? 'es' : 's') : ''}
+            {activeTab === 'branches' ? ' · click a branch to open it in the commit graph' : ''}
+          </p>
         )}
       </div>
     </div>

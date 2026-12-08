@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import { useAuth } from '../hooks/useAuth.js';
 import { api } from '../lib/api.js';
+import Icon from '../components/Icon.js';
 
 export default function LoginPage() {
   const { isAuthenticated, isLoading } = useAuth();
@@ -42,22 +43,23 @@ export default function LoginPage() {
       <div style={{ textAlign: 'center', marginBottom: '3rem' }}>
         <div
           style={{
-            width: 72,
-            height: 72,
-            borderRadius: '50%',
-            background: 'linear-gradient(135deg, #58a6ff 0%, #bc8cff 100%)',
+            width: 64,
+            height: 64,
+            borderRadius: 16,
+            background: 'linear-gradient(135deg, #58a6ff 0%, #ab7df8 100%)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             margin: '0 auto 1.5rem',
-            fontSize: 32,
+            color: '#fff',
+            boxShadow: '0 8px 32px rgba(88,166,255,0.25)',
           }}
         >
-          ⬡
+          <Icon name="repo-forked" size={32} />
         </div>
         <h1
           style={{
-            color: '#dfe2eb',
+            color: 'var(--text-primary)',
             fontSize: '2rem',
             fontWeight: 700,
             margin: '0 0 0.5rem',
@@ -68,10 +70,11 @@ export default function LoginPage() {
         </h1>
         <p
           style={{
-            color: '#8b949e',
-            fontSize: '1.1rem',
-            margin: 0,
-            maxWidth: 400,
+            color: 'var(--text-muted)',
+            fontSize: '1.0625rem',
+            lineHeight: 1.5,
+            margin: '0 auto',
+            maxWidth: 420,
           }}
         >
           Visualize your repository commit history as an interactive DAG graph
@@ -81,10 +84,10 @@ export default function LoginPage() {
       {/* Login Card */}
       <div
         style={{
-          background: '#161b22',
-          border: '1px solid #30363d',
-          borderRadius: 12,
-          padding: '2rem 2.5rem',
+          background: 'var(--bg-tertiary)',
+          border: '1px solid var(--border-primary)',
+          borderRadius: 16,
+          padding: '2rem 2.25rem',
           width: '100%',
           maxWidth: 400,
           boxShadow: '0 16px 48px rgba(0,0,0,0.4)',
@@ -93,22 +96,26 @@ export default function LoginPage() {
         {oauthError && (
           <div
             style={{
-              background: 'rgba(248,81,73,0.15)',
-              border: '1px solid #f85149',
+              background: 'var(--danger-subtle)',
+              border: '1px solid rgba(248,81,73,0.4)',
               borderRadius: 8,
               padding: '0.75rem 1rem',
-              color: '#f85149',
+              color: 'var(--danger-fg)',
               fontSize: '0.875rem',
               marginBottom: '1.5rem',
+              display: 'flex',
+              gap: '0.5rem',
+              alignItems: 'flex-start',
             }}
           >
+            <Icon name="alert" size={16} style={{ marginTop: 1 }} />
             Authentication failed: {oauthError.replace(/_/g, ' ')}
           </div>
         )}
 
         <h2
           style={{
-            color: '#dfe2eb',
+            color: 'var(--text-primary)',
             fontSize: '1.25rem',
             fontWeight: 600,
             margin: '0 0 0.5rem',
@@ -118,8 +125,9 @@ export default function LoginPage() {
         </h2>
         <p
           style={{
-            color: '#8b949e',
+            color: 'var(--text-muted)',
             fontSize: '0.875rem',
+            lineHeight: 1.5,
             margin: '0 0 1.5rem',
           }}
         >
@@ -136,7 +144,8 @@ export default function LoginPage() {
             color: '#fff',
             border: '1px solid rgba(240,246,252,0.1)',
             borderRadius: 8,
-            fontSize: '0.95rem',
+            height: 44,
+            fontSize: '0.9375rem',
             fontWeight: 600,
             cursor: isLoading ? 'not-allowed' : 'pointer',
             display: 'flex',
@@ -168,7 +177,7 @@ export default function LoginPage() {
 
         <p
           style={{
-            color: '#8b949e',
+            color: 'var(--text-muted)',
             fontSize: '0.75rem',
             marginTop: '1.25rem',
             textAlign: 'center',
@@ -178,10 +187,11 @@ export default function LoginPage() {
           We request{' '}
           <code
             style={{
-              background: '#0d1117',
-              padding: '0.1em 0.3em',
+              background: 'var(--accent-subtle)',
+              padding: '0.1em 0.35em',
               borderRadius: 4,
-              color: '#58a6ff',
+              color: 'var(--color-primary)',
+              fontFamily: 'var(--font-mono)',
             }}
           >
             repo
@@ -189,10 +199,11 @@ export default function LoginPage() {
           and{' '}
           <code
             style={{
-              background: '#0d1117',
-              padding: '0.1em 0.3em',
+              background: 'var(--accent-subtle)',
+              padding: '0.1em 0.35em',
               borderRadius: 4,
-              color: '#58a6ff',
+              color: 'var(--color-primary)',
+              fontFamily: 'var(--font-mono)',
             }}
           >
             read:user
@@ -211,22 +222,22 @@ export default function LoginPage() {
           justifyContent: 'center',
         }}
       >
-        {[
-          { icon: '⬡', label: 'DAG Visualization' },
-          { icon: '⚡', label: 'Fast & Cached' },
-          { icon: '🔀', label: 'Branch Tracking' },
-        ].map((f) => (
+        {([
+          { icon: 'git-commit', label: 'DAG Visualization' },
+          { icon: 'zap', label: 'Fast & Cached' },
+          { icon: 'git-branch', label: 'Branch Tracking' },
+        ] as const).map((f) => (
           <div
             key={f.label}
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: '0.5rem',
-              color: '#8b949e',
+              color: 'var(--text-muted)',
               fontSize: '0.875rem',
             }}
           >
-            <span>{f.icon}</span>
+            <Icon name={f.icon} size={16} color="var(--color-primary)" />
             <span>{f.label}</span>
           </div>
         ))}

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Icon from './Icon.js';
 
 interface TopFile {
   path: string;
@@ -40,54 +41,45 @@ export default function TopFilesTable({ files, pathFilter, onPathSelect, owner, 
     }
   }
 
-  function SortIndicator({ col }: { col: SortKey }) {
-    if (col !== sortKey) return <span style={{ color: '#30363d' }}> ↕</span>;
-    return <span style={{ color: '#58a6ff' }}> {sortAsc ? '↑' : '↓'}</span>;
+  function ariaSort(col: SortKey): 'ascending' | 'descending' | undefined {
+    if (col !== sortKey) return undefined;
+    return sortAsc ? 'ascending' : 'descending';
   }
 
-  const thStyle: React.CSSProperties = {
-    padding: '0.5rem 0.75rem',
-    textAlign: 'left',
-    fontSize: '0.8125rem',
-    color: '#8b949e',
-    fontWeight: 500,
-    borderBottom: '1px solid #21262d',
-    cursor: 'pointer',
-    userSelect: 'none',
-    whiteSpace: 'nowrap',
-  };
+  function SortHeader({ col, label }: { col: SortKey; label: string }) {
+    const active = col === sortKey;
+    return (
+      <th style={{ textAlign: 'right' }} aria-sort={ariaSort(col)}>
+        <button type="button" onClick={() => handleSort(col)} title={`Sort by ${label.toLowerCase()}`}>
+          {label}
+          <Icon
+            name={active ? (sortAsc ? 'arrow-up' : 'arrow-down') : 'arrow-down'}
+            size={12}
+            style={{ opacity: active ? 1 : 0.35, color: active ? 'var(--color-primary)' : undefined }}
+          />
+        </button>
+      </th>
+    );
+  }
 
-  const tdStyle: React.CSSProperties = {
-    padding: '0.4rem 0.75rem',
-    fontSize: '0.8125rem',
-    color: '#dfe2eb',
-    borderBottom: '1px solid #161b22',
-  };
+  const num: React.CSSProperties = { textAlign: 'right', whiteSpace: 'nowrap' };
 
   return (
     <div style={{ overflowX: 'auto' }}>
       {sorted.length === 0 ? (
-        <div style={{ padding: '2rem', textAlign: 'center', color: '#8b949e' }}>
+        <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
           No files found{pathFilter ? ` under ${pathFilter}` : ''}
         </div>
       ) : (
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <table className="gx-table">
           <thead>
-            <tr style={{ background: '#161b22' }}>
-              <th style={{ ...thStyle, width: '50%' }}>File Path</th>
-              <th style={{ ...thStyle, textAlign: 'right' }} onClick={() => handleSort('additions')}>
-                Additions <SortIndicator col="additions" />
-              </th>
-              <th style={{ ...thStyle, textAlign: 'right' }} onClick={() => handleSort('deletions')}>
-                Deletions <SortIndicator col="deletions" />
-              </th>
-              <th style={{ ...thStyle, textAlign: 'right' }} onClick={() => handleSort('changes')}>
-                Net Change <SortIndicator col="changes" />
-              </th>
-              <th style={{ ...thStyle, textAlign: 'right' }} onClick={() => handleSort('commitCount')}>
-                Commits <SortIndicator col="commitCount" />
-              </th>
-              <th style={{ ...thStyle, width: 120 }}>Ratio</th>
+            <tr>
+              <th style={{ width: '50%' }}>File path</th>
+              <SortHeader col="additions" label="Additions" />
+              <SortHeader col="deletions" label="Deletions" />
+              <SortHeader col="changes" label="Net change" />
+              <SortHeader col="commitCount" label="Commits" />
+              <th style={{ width: 140 }}>Ratio</th>
             </tr>
           </thead>
           <tbody>
@@ -99,87 +91,66 @@ export default function TopFilesTable({ files, pathFilter, onPathSelect, owner, 
               const parentDir = f.path.includes('/')
                 ? f.path.substring(0, f.path.lastIndexOf('/') + 1)
                 : '';
+              const shown = displayPath || f.path;
+              const slash = shown.lastIndexOf('/');
 
               return (
-                <tr
-                  key={f.path}
-                  style={{ transition: 'background 0.1s' }}
-                  onMouseOver={(e) => {
-                    (e.currentTarget as HTMLTableRowElement).style.background = '#161b22';
-                  }}
-                  onMouseOut={(e) => {
-                    (e.currentTarget as HTMLTableRowElement).style.background = 'transparent';
-                  }}
-                >
-                  <td style={{ ...tdStyle, fontFamily: 'monospace', fontSize: '0.75rem' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', maxWidth: '100%' }}>
+                <tr key={f.path}>
+                  <td style={{ maxWidth: 0, width: '50%' }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+                      <span style={{ color: 'var(--text-muted)', display: 'inline-flex' }}>
+                        <Icon name="file" size={16} />
+                      </span>
                       <button
+                        type="button"
+                        className="gx-link"
                         onClick={() => onPathSelect(parentDir)}
                         title={`Filter to ${parentDir || 'root'}`}
                         style={{
                           background: 'none',
-                          border: 'none',
-                          color: '#58a6ff',
-                          cursor: 'pointer',
+                          border: 0,
                           padding: 0,
-                          fontFamily: 'monospace',
-                          fontSize: '0.75rem',
+                          cursor: 'pointer',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: 12.5,
                           textAlign: 'left',
                           overflow: 'hidden',
                           textOverflow: 'ellipsis',
                           whiteSpace: 'nowrap',
+                          minWidth: 0,
                         }}
                       >
-                        {displayPath || f.path}
+                        {slash >= 0 && <span style={{ color: 'var(--text-muted)' }}>{shown.slice(0, slash + 1)}</span>}
+                        <span style={{ color: 'var(--text-link)' }}>{shown.slice(slash + 1)}</span>
                       </button>
                       <a
                         href={`https://github.com/${owner}/${repo}/blob/HEAD/${f.path}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         title="View on GitHub"
+                        aria-label={`View ${f.path} on GitHub`}
                         onClick={(e) => e.stopPropagation()}
-                        style={{
-                          color: '#8b949e',
-                          fontSize: '0.6875rem',
-                          flexShrink: 0,
-                          textDecoration: 'none',
-                          lineHeight: 1,
-                        }}
-                        onMouseOver={(e) => {
-                          (e.currentTarget as HTMLAnchorElement).style.color = '#58a6ff';
-                        }}
-                        onMouseOut={(e) => {
-                          (e.currentTarget as HTMLAnchorElement).style.color = '#8b949e';
-                        }}
+                        className="gx-link"
+                        style={{ color: 'var(--text-muted)', display: 'inline-flex', flexShrink: 0 }}
                       >
-                        ↗
+                        <Icon name="link-external" size={12} />
                       </a>
                     </span>
                   </td>
-                  <td style={{ ...tdStyle, textAlign: 'right', color: '#3fb950', fontVariantNumeric: 'tabular-nums' }}>
-                    +{f.additions.toLocaleString()}
-                  </td>
-                  <td style={{ ...tdStyle, textAlign: 'right', color: '#f85149', fontVariantNumeric: 'tabular-nums' }}>
-                    -{f.deletions.toLocaleString()}
-                  </td>
-                  <td
-                    style={{
-                      ...tdStyle,
-                      textAlign: 'right',
-                      color: net >= 0 ? '#3fb950' : '#f85149',
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
-                  >
-                    {net >= 0 ? '+' : ''}
+                  <td style={{ ...num, color: 'var(--success-fg)' }}>+{f.additions.toLocaleString()}</td>
+                  <td style={{ ...num, color: 'var(--danger-fg)' }}>-{f.deletions.toLocaleString()}</td>
+                  <td style={{ ...num, color: net > 0 ? 'var(--success-fg)' : net < 0 ? 'var(--danger-fg)' : 'var(--text-muted)' }}>
+                    {net > 0 ? '+' : ''}
                     {net.toLocaleString()}
                   </td>
-                  <td style={{ ...tdStyle, textAlign: 'right', color: '#8b949e', fontVariantNumeric: 'tabular-nums' }}>
-                    {f.commitCount.toLocaleString()}
-                  </td>
-                  <td style={{ ...tdStyle }}>
-                    <div style={{ display: 'flex', height: 8, borderRadius: 4, overflow: 'hidden', background: '#21262d' }}>
-                      <div style={{ width: `${addPct}%`, background: '#3fb950', borderRadius: '4px 0 0 4px' }} />
-                      <div style={{ width: `${100 - addPct}%`, background: '#f85149', borderRadius: '0 4px 4px 0' }} />
+                  <td style={{ ...num, color: 'var(--text-secondary)' }}>{f.commitCount.toLocaleString()}</td>
+                  <td>
+                    <div
+                      title={`${Math.round(addPct)}% additions`}
+                      style={{ display: 'flex', gap: 2, height: 8, borderRadius: 4, overflow: 'hidden' }}
+                    >
+                      {addPct > 0 && <div style={{ width: `${addPct}%`, background: 'var(--success-fg)' }} />}
+                      {addPct < 100 && <div style={{ width: `${100 - addPct}%`, background: 'var(--danger-fg)' }} />}
                     </div>
                   </td>
                 </tr>
