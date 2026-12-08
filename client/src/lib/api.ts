@@ -107,6 +107,11 @@ export interface ReposPage {
   has_next_page: boolean;
 }
 
+export interface ReposSearchPage extends ReposPage {
+  total_count: number;
+  incomplete_results: boolean;
+}
+
 export interface PullRequest {
   number: number;
   title: string;
@@ -265,6 +270,11 @@ export const api = {
     list: () => apiFetch<UserRepo[]>('/api/repos'),
     listPaged: (page = 1, perPage = 30) =>
       apiFetch<ReposPage>(`/api/repos?page=${page}&per_page=${perPage}`),
+    search: (owner: string, q: string, page = 1, signal?: AbortSignal) =>
+      apiFetch<ReposSearchPage>(
+        `/api/repos/search?owner=${encodeURIComponent(owner)}&q=${encodeURIComponent(q)}&page=${page}`,
+        { signal }
+      ),
     overview: (owner: string, repo: string) =>
       apiFetch<RepoOverview>(`/api/repos/${owner}/${repo}/overview`),
     commits: (owner: string, repo: string, branch: string, cursor?: string, since?: string, until?: string) => {

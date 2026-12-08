@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Outlet, useNavigate, useParams, Link, useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '../hooks/useAuth.js';
-import { useOrgs, useOrgRepos } from '../hooks/useRepos.js';
+import { useOrgs, useOrgRepos, useRepoSearch, useDebouncedValue } from '../hooks/useRepos.js';
 import { api } from '../lib/api.js';
 import type { UserRepo, UserOrg } from '../lib/api.js';
 import { DateRangeProvider } from '../contexts/DateRangeContext.js';
@@ -72,10 +72,26 @@ export default function AppLayout() {
   const currentRepo = params.owner && params.repo
     ? repos.find((r) => r.owner.login === params.owner && r.name === params.repo)
     : null;
+  // The repo in the URL may come from a search result that is not in the loaded pages,
+  // so links and the button label use the URL params directly.
+  const currentFullName = params.owner && params.repo ? `${params.owner}/${params.repo}` : null;
 
-  const filteredRepos = repos.filter((r) =>
-    r.full_name.toLowerCase().includes(searchQuery.toLowerCase())
+  const isPersonalOwner = selectedOwner === null || selectedOwner === user?.login;
+  const searchOwner = isPersonalOwner ? (user?.login ?? null) : selectedOwner;
+  const debouncedSearch = useDebouncedValue(searchQuery, 300);
+  const search = useRepoSearch(searchOwner, debouncedSearch, isAuthenticated && showRepoDropdown);
+  const searchPending = searchQuery.trim() !== debouncedSearch.trim();
+  const isSearching = searchQuery.trim().length > 0;
+
+  // While typing: show already-loaded matches immediately, then the server results.
+  const localMatches = repos.filter((r) =>
+    r.full_name.toLowerCase().includes(searchQuery.trim().toLowerCase())
   );
+  const filteredRepos: UserRepo[] = !isSearching
+    ? repos
+    : search.active && !searchPending && !search.isLoading && !search.error
+      ? search.repos
+      : localMatches;
 
   async function handleLogout() {
     await api.auth.logout();
@@ -346,7 +362,9 @@ export default function AppLayout() {
             <span style={{ flexGrow: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {currentRepo
                 ? currentRepo.name
-                : `Select repository... (${repos.length}${hasNextPage ? '+' : ''})`}
+                : params.repo
+                  ? params.repo
+                  : `Select repository... (${repos.length}${hasNextPage ? '+' : ''})`}
             </span>
             <span style={{ color: '#8b949e', flexShrink: 0 }}>▾</span>
           </button>
@@ -390,7 +408,25 @@ export default function AppLayout() {
                 />
               </div>
               <div style={{ overflowY: 'auto', maxHeight: 340 }}>
-                {reposLoading && repos.length === 0 ? (
+                {isSearching && (
+                  <div
+                    style={{
+                      padding: '0.25rem 0.75rem 0.375rem',
+                      color: search.error ? '#f85149' : '#8b949e',
+                      fontSize: '0.75rem',
+                      borderBottom: '1px solid #21262d',
+                    }}
+                  >
+                    {search.error
+                      ? `Search failed: ${search.error.message}. Showing loaded repositories only.`
+                      : searchPending || search.isLoading
+                        ? `Searching all ${displayOwner ?? ''} repositories…`
+                        : `${search.totalCount.toLocaleString()} match${search.totalCount === 1 ? '' : 'es'} in ${displayOwner ?? ''}${
+                            search.totalCount > 1000 ? ' (showing the first 1,000; refine your search)' : ''
+                          }${search.incomplete ? ' (results may be incomplete)' : ''}`}
+                  </div>
+                )}
+                {reposLoading && repos.length === 0 && !isSearching ? (
                   <div
                     style={{
                       padding: '1rem',
@@ -410,7 +446,7 @@ export default function AppLayout() {
                       fontSize: '0.875rem',
                     }}
                   >
-                    No repositories found
+                    {isSearching && (searchPending || search.isLoading) ? 'Searching…' : 'No repositories found'}
                   </div>
                 ) : (
                   filteredRepos.map((repo) => (
@@ -421,7 +457,7 @@ export default function AppLayout() {
                         width: '100%',
                         padding: '0.5rem 0.75rem',
                         background:
-                          currentRepo?.full_name === repo.full_name
+                          currentFullName === repo.full_name
                             ? '#1f2937'
                             : 'transparent',
                         border: 'none',
@@ -438,7 +474,7 @@ export default function AppLayout() {
                       }}
                       onMouseOut={(e) => {
                         (e.currentTarget as HTMLButtonElement).style.background =
-                          currentRepo?.full_name === repo.full_name ? '#1f2937' : 'transparent';
+                          currentFullName === repo.full_name ? '#1f2937' : 'transparent';
                       }}
                     >
                       <span style={{ fontWeight: 500 }}>
@@ -460,6 +496,25 @@ export default function AppLayout() {
                       )}
                     </button>
                   ))
+                )}
+                {isSearching && search.active && !searchPending && !search.error && search.hasNextPage && (
+                  <button
+                    onClick={search.fetchNextPage}
+                    disabled={search.isFetchingNextPage}
+                    style={{
+                      width: '100%',
+                      padding: '0.5rem 0.75rem',
+                      background: 'transparent',
+                      border: 'none',
+                      borderTop: '1px solid #30363d',
+                      color: search.isFetchingNextPage ? '#8b949e' : '#58a6ff',
+                      cursor: search.isFetchingNextPage ? 'default' : 'pointer',
+                      fontSize: '0.8125rem',
+                      textAlign: 'center',
+                    }}
+                  >
+                    {search.isFetchingNextPage ? 'Loading...' : 'More results'}
+                  </button>
                 )}
                 {hasNextPage && !searchQuery && (
                   <button
@@ -595,48 +650,48 @@ export default function AppLayout() {
               icon: '⬡',
               label: 'Commit Graph',
               active: isOnGraphPage,
-              href: currentRepo
-                ? `/app/repo/${currentRepo.owner.login}/${currentRepo.name}${location.search}`
+              href: currentFullName
+                ? `/app/repo/${currentFullName}${location.search}`
                 : '/app',
             },
             {
               icon: '🔀',
               label: 'Network Graph',
               active: isOnNetworkPage,
-              href: currentRepo
-                ? `/app/repo/${currentRepo.owner.login}/${currentRepo.name}/network${location.search}`
+              href: currentFullName
+                ? `/app/repo/${currentFullName}/network${location.search}`
                 : '/app',
             },
             {
               icon: '📋',
               label: 'Pull Requests',
               active: isOnPullsPage,
-              href: currentRepo
-                ? `/app/repo/${currentRepo.owner.login}/${currentRepo.name}/pulls${location.search}`
+              href: currentFullName
+                ? `/app/repo/${currentFullName}/pulls${location.search}`
                 : '/app',
             },
             {
               icon: '🏷️',
               label: 'Branches',
               active: isOnBranchesPage,
-              href: currentRepo
-                ? `/app/repo/${currentRepo.owner.login}/${currentRepo.name}/branches${location.search}`
+              href: currentFullName
+                ? `/app/repo/${currentFullName}/branches${location.search}`
                 : '/app',
             },
             {
               icon: '📈',
               label: 'Code Frequency',
               active: isOnCodeFrequencyPage,
-              href: currentRepo
-                ? `/app/repo/${currentRepo.owner.login}/${currentRepo.name}/code-frequency${location.search}`
+              href: currentFullName
+                ? `/app/repo/${currentFullName}/code-frequency${location.search}`
                 : '/app',
             },
             {
               icon: '⚙️',
               label: 'Settings',
               active: isOnSettingsPage,
-              href: currentRepo
-                ? `/app/repo/${currentRepo.owner.login}/${currentRepo.name}/settings${location.search}`
+              href: currentFullName
+                ? `/app/repo/${currentFullName}/settings${location.search}`
                 : '/app',
             },
           ].map((item) => (
