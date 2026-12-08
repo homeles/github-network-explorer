@@ -103,6 +103,13 @@ export interface ReposPage {
   has_next_page: boolean;
 }
 
+export interface ReposSearchPage extends ReposPage {
+  /** Matches reported by the search API (only the first 1,000 are reachable). */
+  total_count: number;
+  /** True when GitHub's search timed out and the result set may be partial. */
+  incomplete_results: boolean;
+}
+
 export interface PullRequestSummary {
   number: number;
   title: string;

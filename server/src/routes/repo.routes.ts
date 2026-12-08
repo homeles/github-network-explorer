@@ -1,4 +1,5 @@
 import { Router, Request, Response } from 'express';
+import crypto from 'crypto';
 import { requireAuth } from '../middleware/auth.middleware.js';
 import { GitHubService } from '../services/github.service.js';
 import { cacheService } from '../services/cache.service.js';
@@ -61,6 +62,55 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
   } catch (err) {
     console.error('Get repos error:', err);
     res.status(500).json({ error: 'Failed to fetch repositories' });
+  }
+});
+
+// GET /api/repos/search?owner=<login>&q=<text>&page=1
+// Server-side repo name search within one owner (user or org). Needed because
+// owners can have tens of thousands of repos; the dropdown only loads 30/page.
+const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const SEARCH_PER_PAGE = 30;
+
+router.get('/search', async (req: Request, res: Response): Promise<void> => {
+  const owner = typeof req.query.owner === 'string' ? req.query.owner : '';
+  const rawQ = typeof req.query.q === 'string' ? req.query.q : '';
+  const page = Math.min(Math.max(parseInt(typeof req.query.page === 'string' ? req.query.page : '1', 10) || 1, 1),
+    Math.ceil(1000 / SEARCH_PER_PAGE));
+
+  if (!OWNER_RE.test(owner)) {
+    res.status(400).json({ error: 'Invalid owner' });
+    return;
+  }
+  // Keep only characters that can appear in a repo name (plus spaces between words).
+  // This also stops search qualifiers such as "org:" or "user:" from being injected.
+  const term = rawQ.replace(/[^A-Za-z0-9._\- ]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100);
+  if (!term) {
+    res.status(400).json({ error: 'Search text is required' });
+    return;
+  }
+
+  // Results include private repos, so the cache key must be scoped to this user's token.
+  const userKey = crypto.createHash('sha256').update(req.session.accessToken!).digest('hex').slice(0, 16);
+  const cacheKey = cacheService.cacheKey(['repo-search', userKey, owner.toLowerCase(), term.toLowerCase(), String(page)]);
+  const cached = cacheService.get(cacheKey);
+  if (cached) {
+    res.json(cached);
+    return;
+  }
+
+  try {
+    const service = getGitHubService(req);
+    const data = await service.searchOwnerRepos(owner, term, page, SEARCH_PER_PAGE);
+    cacheService.set(cacheKey, data, 60);
+    res.json(data);
+  } catch (err) {
+    const status = typeof err === 'object' && err !== null && 'status' in err ? Number((err as { status: unknown }).status) : 0;
+    if (status === 403 || status === 429) {
+      res.status(429).json({ error: 'GitHub search rate limit reached. Wait a few seconds and try again.' });
+      return;
+    }
+    console.error('Repo search error:', err);
+    res.status(500).json({ error: 'Failed to search repositories' });
   }
 });
 

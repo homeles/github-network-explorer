@@ -9,10 +9,46 @@ import type {
   UserRepo,
   UserOrg,
   ReposPage,
+  ReposSearchPage,
   BranchInfo,
   CodeFrequencyData,
   DirectoryStats,
 } from '../types/index.js';
+
+/** GitHub's search API returns at most 1,000 results for any query. */
+const SEARCH_RESULT_CAP = 1000;
+
+function errorStatus(err: unknown): number | undefined {
+  return typeof err === 'object' && err !== null && 'status' in err
+    ? Number((err as { status: unknown }).status)
+    : undefined;
+}
+
+interface RestRepoLike {
+  name: string;
+  full_name: string;
+  owner?: { login?: string } | null;
+  description?: string | null;
+  private: boolean;
+  stargazers_count?: number;
+  forks_count?: number;
+  default_branch?: string;
+  updated_at?: string | null;
+}
+
+function toUserRepo(r: RestRepoLike): UserRepo {
+  return {
+    name: r.name,
+    full_name: r.full_name,
+    owner: { login: r.owner?.login ?? '' },
+    description: r.description ?? null,
+    private: r.private,
+    stargazers_count: r.stargazers_count ?? 0,
+    forks_count: r.forks_count ?? 0,
+    default_branch: r.default_branch ?? 'main',
+    updated_at: r.updated_at ?? '',
+  };
+}
 
 export class GitHubService {
   private graphqlWithAuth: ReturnType<typeof graphql.defaults>;
@@ -24,7 +60,11 @@ export class GitHubService {
         authorization: `token ${token}`,
       },
     });
-    this.octokit = new Octokit({ auth: token });
+    this.octokit = new Octokit({
+      auth: token,
+      // Octokit logs every non-2xx response; expected 404/422 probes (repo search) are handled by callers.
+      log: { debug: () => {}, info: () => {}, warn: console.warn, error: () => {} },
+    });
   }
 
   async getRepoOverview(owner: string, repo: string): Promise<RepoOverview> {
@@ -996,6 +1036,62 @@ export class GitHubService {
       page,
       per_page: perPage,
       has_next_page: response.data.length === perPage,
+    };
+  }
+
+  /**
+   * Server-side repository name search for one owner (user or org).
+   *
+   * Listing endpoints only page through repos 30 at a time, so on an owner with
+   * tens of thousands of repos a client-side filter can only match what was
+   * already loaded. This uses the search API scoped to the owner, plus an exact
+   * `GET /repos/{owner}/{name}` lookup on page 1 so a full repo name is always
+   * found, even before the search index has picked up a new repo.
+   *
+   * `term` must already be sanitized to repo-name characters (see the route),
+   * so it cannot inject search qualifiers such as `org:` or `user:`.
+   */
+  async searchOwnerRepos(owner: string, term: string, page: number, perPage: number): Promise<ReposSearchPage> {
+    let exact: UserRepo | null = null;
+    if (page === 1 && /^[A-Za-z0-9._-]+$/.test(term)) {
+      try {
+        const resp = await this.octokit.request('GET /repos/{owner}/{repo}', { owner, repo: term });
+        // A renamed/transferred repo redirects; only keep it if it still belongs to this owner.
+        if (resp.data.owner?.login?.toLowerCase() === owner.toLowerCase()) {
+          exact = toUserRepo(resp.data);
+        }
+      } catch (err) {
+        if (errorStatus(err) !== 404) throw err;
+      }
+    }
+
+    const q = `${term} in:name user:${owner} fork:true`;
+    let items: UserRepo[] = [];
+    let totalCount = 0;
+    let incomplete = false;
+    try {
+      const resp = await this.octokit.request('GET /search/repositories', { q, page, per_page: perPage });
+      items = resp.data.items.map(toUserRepo);
+      totalCount = resp.data.total_count;
+      incomplete = resp.data.incomplete_results;
+    } catch (err) {
+      // 422: owner does not exist or is not searchable with this token. Treat as "no matches".
+      if (errorStatus(err) !== 422) throw err;
+    }
+
+    const repos = exact
+      ? [exact, ...items.filter((r) => r.full_name.toLowerCase() !== exact!.full_name.toLowerCase())]
+      : items;
+    // The search API returns at most 1,000 results per query.
+    const reachable = Math.min(totalCount, SEARCH_RESULT_CAP);
+
+    return {
+      repos,
+      page,
+      per_page: perPage,
+      has_next_page: page * perPage < reachable,
+      total_count: Math.max(totalCount, exact ? 1 : 0),
+      incomplete_results: incomplete,
     };
   }
 

@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { useState, useEffect } from 'react';
 import { api } from '../lib/api.js';
-import type { UserRepo, ReposPage } from '../lib/api.js';
+import type { UserRepo, ReposPage, ReposSearchPage } from '../lib/api.js';
 
 /** @deprecated Use useOrgRepos instead */
 export function useRepos(enabled = true) {
@@ -87,5 +87,60 @@ export function useOrgRepos(owner: string | null, userLogin: string | null, enab
     hasNextPage,
     loadMore,
     page,
+  };
+}
+
+/** Returns `value` after it has stopped changing for `delayMs`. */
+export function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setDebounced(value), delayMs);
+    return () => clearTimeout(t);
+  }, [value, delayMs]);
+  return debounced;
+}
+
+/**
+ * Server-side search of one owner's repositories by name. Used when the owner
+ * has more repos than we want to page through in the browser (orgs can have
+ * tens of thousands). `query` should already be debounced by the caller.
+ */
+export function useRepoSearch(owner: string | null, query: string, enabled = true) {
+  const term = query.trim();
+  const active = enabled && !!owner && term.length > 0;
+
+  const result = useInfiniteQuery<ReposSearchPage>({
+    queryKey: ['repo-search', owner?.toLowerCase(), term.toLowerCase()],
+    queryFn: ({ pageParam, signal }) => api.repos.search(owner!, term, pageParam as number, signal),
+    initialPageParam: 1,
+    getNextPageParam: (last) => (last.has_next_page ? last.page + 1 : undefined),
+    enabled: active,
+    staleTime: 60 * 1000,
+    retry: false,
+  });
+
+  const repos: UserRepo[] = [];
+  const seen = new Set<string>();
+  for (const p of result.data?.pages ?? []) {
+    for (const r of p.repos) {
+      const key = r.full_name.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        repos.push(r);
+      }
+    }
+  }
+  const first = result.data?.pages[0];
+
+  return {
+    active,
+    repos,
+    totalCount: first?.total_count ?? 0,
+    incomplete: first?.incomplete_results ?? false,
+    isLoading: active && result.isLoading,
+    isFetchingNextPage: result.isFetchingNextPage,
+    hasNextPage: result.hasNextPage,
+    fetchNextPage: () => void result.fetchNextPage(),
+    error: result.error as Error | null,
   };
 }
