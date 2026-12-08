@@ -8,12 +8,12 @@ An interactive GitHub network graph visualizer that extends the native GitHub Ne
 
 ## Features
 
-- **Network graph** — multi-branch commit visualization with color-coded lanes, merge diamonds, and branch labels with status badges
-- **Interactive commit DAG** — SVG-based visualization with zoom/pan, lane-based branch layout, and Bezier curve edges
+- **Network graph** — one horizontal lane per branch with a fixed branch-name column, real date axis, fork/merge arrows, timeline zoom (Ctrl/⌘ + scroll) and click-to-highlight a branch
+- **Commit graph** — readable commit table (SHA, message, author, date) with the lane graph alongside, branch-tip labels, keyboard navigation (↑/↓, j/k, PgUp/PgDn) and native scrolling
 - **Commit detail panel** — SHA, author, date, file changes, additions/deletions, associated PRs, CI status
 - **Code frequency analytics** — time series charts, directory treemap, top files by changes, and contributor breakdown
 - **Branch & tag browsing** — switch branches from a dropdown; paginated loading for repos with many branches
-- **Organization & repo selector** — browse personal and org repositories from the top navigation
+- **Organization & repo selector** — browse personal and org repositories, with server-side search across all of an owner's repositories (works on orgs with tens of thousands of repos)
 - **Pull requests feed** — view open, closed, and merged PRs with status indicators
 - **GitHub OAuth** — secure OAuth 2.0 flow with session-based token storage
 - **Caching** — 5-minute in-memory cache (node-cache) on all API responses
@@ -25,14 +25,22 @@ An interactive GitHub network graph visualizer that extends the native GitHub Ne
 ## Screenshots
 
 ### Network View
-All branches visualized as a color-coded commit graph with merge points and branch status badges.
+Every branch on its own lane, with branch names in a fixed column on the left and time running left to right. Forks and merges are drawn as arrows between lanes; merged (deleted) branches are rebuilt from merge commits and marked `merged`. Stretch or compress the timeline with Ctrl/⌘ + scroll or the − / + buttons.
 
 ![Network View](docs/images/network-view.png)
 
+Click a branch name to highlight it and dim everything else (Esc clears it):
+
+![Network View with a highlighted branch](docs/images/network-highlight.png)
+
 ### Commit History
-Single-branch DAG with commit messages, SHAs, and timestamps. Click any commit for full details.
+One row per commit with SHA, message, author and date, and the lane graph on the right. Branch tips are labeled, merge commits are dimmed, and the header stays in place while you scroll. Use ↑/↓ (or j/k) to move between commits.
 
 ![Commit History](docs/images/commit-history.png)
+
+Click any commit (or press ↑/↓) to open its details: author, changes, parents, pull requests and CI status.
+
+![Commit detail panel](docs/images/commit-detail.png)
 
 ### Code Frequency
 Analyze repository activity with time series, directory treemap, top files, and contributor views.
@@ -199,7 +207,7 @@ All GraphQL fields are verified against the [GitHub GraphQL Reference](https://d
 | Build tool | Vite 6 |
 | Styling | Tailwind CSS 4 + shadcn/ui |
 | Data fetching | TanStack Query v5 |
-| Graph rendering | D3 v7 (custom lane-based layout) |
+| Graph rendering | React SVG with a custom lane layout (D3 for charts and treemap) |
 | Routing | React Router v7 |
 | Backend | Express 4 + TypeScript |
 | GitHub API | `@octokit/graphql` + `@octokit/rest` |

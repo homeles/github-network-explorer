@@ -19,7 +19,9 @@ function parseYMD(str: string): Date {
 function fmtRange(since: string, until: string): string {
   const s = parseYMD(since);
   const u = parseYMD(until);
-  const sStr = s.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  // Show the start year too when the range crosses a year boundary ("Dec 8, 2025 – Dec 8, 2026").
+  const sameYear = s.getFullYear() === u.getFullYear();
+  const sStr = s.toLocaleDateString('en-US', sameYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' });
   const uStr = u.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   return `${sStr} – ${uStr}`;
 }

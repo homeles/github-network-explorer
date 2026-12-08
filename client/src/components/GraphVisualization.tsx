@@ -1,41 +1,44 @@
-import { useEffect, useRef, useMemo, useCallback } from 'react';
-import * as d3 from 'd3';
-import { buildDag, calcGraphWidth, calcGraphHeight, GRAPH_CONSTANTS } from '../lib/dag.js';
+import { useEffect, useRef, useMemo, useState, useCallback } from 'react';
+import { buildDag, calcGraphWidth, GRAPH_CONSTANTS } from '../lib/dag.js';
 import type { DagNode } from '../lib/dag.js';
 import type { CommitNode } from '../lib/api.js';
-import { escapeHtml } from '../lib/html.js';
+import {
+  GRAPH_BG,
+  TEXT_PRIMARY,
+  TEXT_SECONDARY,
+  TEXT_MUTED,
+  ROW_HOVER_BG,
+  ROW_SELECTED_BG,
+  FONT_UI,
+  FONT_MONO,
+  laneColor,
+  EDGE_WIDTH,
+  EDGE_HALO_WIDTH,
+  fitText,
+} from '../lib/graph-theme.js';
 
-const { NODE_RADIUS } = GRAPH_CONSTANTS;
+const { NODE_RADIUS, ROW_HEIGHT } = GRAPH_CONSTANTS;
 
-// Layout: commit details on LEFT, graph dots on RIGHT
-const LABEL_LEFT_PAD = 16;     // left padding for text labels
-const SHA_WIDTH = 64;          // width for abbreviated SHA
-const MSG_WIDTH = 460;         // width for commit message
-const DATE_WIDTH = 80;         // width for relative date
-const LABEL_AREA_WIDTH = LABEL_LEFT_PAD + SHA_WIDTH + MSG_WIDTH + DATE_WIDTH + 24;
+// Layout (unchanged orientation): commit details on the LEFT, graph lanes on the RIGHT.
+const PAD_LEFT = 16;
+const SHA_COL = 72;
+const DATE_COL = 84;
+const AUTHOR_COL = 132;
+const MIN_MSG_COL = 240;
+const MAX_MSG_COL = 640;
+const GAP = 12;
+const BRANCH_PILL_MAX = 180;
+const OVERSCAN_ROWS = 12;
 
-// Color palette for lanes
-const LANE_COLORS = [
-  '#58a6ff', // main/master - blue
-  '#3fb950', // develop - green
-  '#bc8cff', // feature - purple
-  '#d29922', // hotfix - yellow
-  '#f85149', // release - red
-  '#39d353', // other - light green
-  '#ff7b72', // other - salmon
-  '#79c0ff', // other - light blue
-];
-
-function getLaneColor(lane: number): string {
-  return LANE_COLORS[lane % LANE_COLORS.length] ?? '#58a6ff';
-}
+const MSG_FONT = `13px ${FONT_UI}`;
+const PILL_FONT = `600 11px ${FONT_UI}`;
 
 function formatDate(iso: string): string {
   const d = new Date(iso);
   const now = new Date();
   const diff = now.getTime() - d.getTime();
   const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-  if (days === 0) return 'today';
+  if (days <= 0) return 'today';
   if (days === 1) return 'yesterday';
   if (days < 7) return `${days}d ago`;
   if (days < 30) return `${Math.floor(days / 7)}w ago`;
@@ -61,6 +64,20 @@ interface Props {
   defaultBranch?: string;
 }
 
+interface EdgePath {
+  d: string;
+  color: string;
+  fromRow: number;
+  toRow: number;
+  lanes: number[];
+}
+
+/**
+ * Commit graph: one row per commit (newest on top), commit details on the left
+ * and the lane graph on the right. Rendered 1:1 (no zoom-to-fit) inside a native
+ * scroll container, so text is always full size; only rows near the viewport are
+ * drawn, so large histories stay fast.
+ */
 export default function GraphVisualization({
   commits,
   selectedOid,
@@ -68,320 +85,157 @@ export default function GraphVisualization({
   branchMap,
   defaultBranch,
 }: Props) {
-  const svgRef = useRef<SVGSVGElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const tooltipRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [viewport, setViewport] = useState({ top: 0, left: 0, height: 800, width: 1200 });
+  const [hoverRow, setHoverRow] = useState<number | null>(null);
+  const [hoverLane, setHoverLane] = useState<number | null>(null);
 
-  // Persist zoom across re-renders
-  const zoomBehaviorRef = useRef<d3.ZoomBehavior<SVGSVGElement, unknown> | null>(null);
-  const zoomTransformRef = useRef<d3.ZoomTransform>(d3.zoomIdentity);
-  const hasInitialFitRef = useRef(false);
-
-  // Fingerprint commits by their OIDs so we know when the list truly changed
-  const commitFingerprint = useMemo(
-    () => commits.map((c) => c.oid).join(','),
-    [commits]
-  );
-  const prevFingerprintRef = useRef('');
-
-  // Pre-compute DAG nodes (pure, no side-effects)
   const nodes = useMemo(
     () => buildDag(commits, branchMap, defaultBranch),
     [commits, branchMap, defaultBranch]
   );
-
-  // Re-center: zoom to latest commit (row 0), positioned at top of viewport
-  const recenter = useCallback(() => {
-    const svg = svgRef.current;
-    const container = containerRef.current;
-    const zoom = zoomBehaviorRef.current;
-    if (!svg || !container || !zoom || nodes.length === 0) return;
-
-    const viewWidth = container.clientWidth;
-
-    // Latest commit is row 0
-    const latestNode = nodes[0]!;
-    const latestY = latestNode.y;
-
-    // The content starts at x=0 (label left pad) and the graph dots are offset
-    // by LABEL_AREA_WIDTH. We want the full row visible, so anchor x=0 at
-    // a small left margin.
-    const graphWidth = Math.max(calcGraphWidth(nodes), 60);
-    const totalContentWidth = LABEL_AREA_WIDTH + graphWidth + 40;
-
-    // Pick scale so the full content width fits the viewport (but cap at 1)
-    const scale = Math.min(viewWidth / totalContentWidth, 1);
-
-    // Horizontally: center the content if it's narrower than the viewport
-    const contentW = totalContentWidth * scale;
-    const tx = Math.max((viewWidth - contentW) / 2, 8);
-
-    // Vertically: place the latest commit 40px from the top of the viewport
-    const ty = 40 - latestY * scale;
-
-    const t = d3.zoomIdentity.translate(tx, ty).scale(scale);
-
-    const d3svg = d3.select(svg);
-    d3svg.transition().duration(400).call(zoom.transform, t);
-    zoomTransformRef.current = t;
+  const rowByOid = useMemo(() => {
+    const m = new Map<string, number>();
+    nodes.forEach((n, i) => m.set(n.oid, i));
+    return m;
   }, [nodes]);
 
-  useEffect(() => {
-    const svg = svgRef.current;
-    const container = containerRef.current;
-    const tooltip = tooltipRef.current;
-    if (!svg || !container || !tooltip) return;
-    if (nodes.length === 0) return;
+  // Branch tips: the newest loaded commit of each branch gets a label pill.
+  const tipLabels = useMemo(() => {
+    const labels = new Map<string, string[]>();
+    if (!branchMap) return labels;
+    const seen = new Set<string>();
+    for (const n of nodes) {
+      for (const b of branchMap.get(n.oid) ?? []) {
+        if (seen.has(b)) continue;
+        seen.add(b);
+        const list = labels.get(n.oid) ?? [];
+        list.push(b);
+        labels.set(n.oid, list);
+      }
+    }
+    for (const list of labels.values()) {
+      list.sort((a, b) => (a === defaultBranch ? -1 : b === defaultBranch ? 1 : a.localeCompare(b)));
+    }
+    return labels;
+  }, [nodes, branchMap, defaultBranch]);
 
-    const commitsChanged = commitFingerprint !== prevFingerprintRef.current;
-    prevFingerprintRef.current = commitFingerprint;
+  // Column geometry depends on the viewport width: the message column flexes.
+  const graphWidth = Math.max(calcGraphWidth(nodes), 48);
+  const fixedCols = PAD_LEFT + SHA_COL + GAP + DATE_COL + GAP + AUTHOR_COL + GAP + GAP + graphWidth + 16;
+  const msgCol = Math.max(MIN_MSG_COL, Math.min(MAX_MSG_COL, viewport.width - fixedCols));
+  const xSha = PAD_LEFT;
+  const xMsg = xSha + SHA_COL + GAP;
+  const xAuthor = xMsg + msgCol + GAP;
+  const xDate = xAuthor + AUTHOR_COL + GAP;
+  const xGraph = xDate + DATE_COL + GAP;
+  const contentWidth = xGraph + graphWidth + 16;
+  const contentHeight = nodes.length * ROW_HEIGHT + 8;
 
-    const graphWidth = Math.max(calcGraphWidth(nodes), 60);
-    const svgHeight = calcGraphHeight(nodes);
-    const viewWidth = container.clientWidth;
-    const viewHeight = container.clientHeight || 600;
-
-    const d3svg = d3.select(svg);
-    d3svg.selectAll('*').remove();
-
-    d3svg
-      .attr('width', viewWidth)
-      .attr('height', viewHeight)
-      .attr('viewBox', `0 0 ${viewWidth} ${viewHeight}`);
-
-    // Zoom/pan group
-    const g = d3svg.append('g').attr('class', 'zoom-group');
-
-    // Create (or reuse) zoom behavior
-    const zoom = d3.zoom<SVGSVGElement, unknown>()
-      .scaleExtent([0.1, 4])
-      .on('zoom', (event: d3.D3ZoomEvent<SVGSVGElement, unknown>) => {
-        zoomTransformRef.current = event.transform;
-        g.attr('transform', String(event.transform));
-      });
-
-    zoomBehaviorRef.current = zoom;
-    d3svg.call(zoom);
-
-    // Build node lookup
-    const nodeMap = new Map<string, DagNode>();
-    for (const n of nodes) nodeMap.set(n.oid, n);
-
-    // Graph dots are on the RIGHT side, offset by LABEL_AREA_WIDTH
-    // Remap node x positions: original x is lane-based, shift right by label area
-    const graphOffsetX = LABEL_AREA_WIDTH;
-
-    // ─── Draw edges ───
-    const edgeGroup = g.append('g').attr('class', 'edges');
-
-    for (const node of nodes) {
-      for (const parentRef of node.parents.nodes) {
-        const parent = nodeMap.get(parentRef.oid);
-        if (!parent) continue;
-
-        const x1 = graphOffsetX + node.x;
-        const y1 = node.y;
-        const x2 = graphOffsetX + parent.x;
+  // Edges: straight within a lane, rounded elbow when changing lanes.
+  const edges = useMemo<EdgePath[]>(() => {
+    const out: EdgePath[] = [];
+    const byOid = new Map<string, DagNode>();
+    for (const n of nodes) byOid.set(n.oid, n);
+    const r = Math.min(8, ROW_HEIGHT / 2 - 2);
+    for (const child of nodes) {
+      child.parents.nodes.forEach((pRef, pIdx) => {
+        const parent = byOid.get(pRef.oid);
+        if (!parent) return;
+        const x1 = xGraph + child.x;
+        const y1 = child.y;
+        const x2 = xGraph + parent.x;
         const y2 = parent.y;
-        const color = getLaneColor(node.lane);
-
-        const midY = (y1 + y2) / 2;
-        const d =
-          x1 === x2
-            ? `M ${x1} ${y1} L ${x2} ${y2}`
-            : `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
-
-        edgeGroup
-          .append('path')
-          .attr('d', d)
-          .attr('fill', 'none')
-          .attr('stroke', color)
-          .attr('stroke-width', 1.5)
-          .attr('stroke-opacity', 0.6);
-      }
-    }
-
-    // ─── Draw nodes ───
-    const nodeGroup = g.append('g').attr('class', 'nodes');
-
-    const totalContentWidth = LABEL_AREA_WIDTH + graphWidth + 40;
-
-    for (const node of nodes) {
-      const isSelected = node.oid === selectedOid;
-      const color = getLaneColor(node.lane);
-      const dotX = graphOffsetX + node.x;
-      const nodeG = nodeGroup
-        .append('g')
-        .attr('class', 'node')
-        .attr('cursor', 'pointer')
-        .attr('data-oid', node.oid)
-        .on('click', () => onSelectCommit(node.oid));
-
-      // Selected highlight ring
-      if (isSelected) {
-        nodeG
-          .append('circle')
-          .attr('cx', dotX)
-          .attr('cy', node.y)
-          .attr('r', NODE_RADIUS + 4)
-          .attr('fill', 'none')
-          .attr('stroke', color)
-          .attr('stroke-width', 2)
-          .attr('stroke-opacity', 0.5);
-      }
-
-      if (node.isMerge) {
-        const size = NODE_RADIUS;
-        nodeG
-          .append('polygon')
-          .attr(
-            'points',
-            `${dotX},${node.y - size} ${dotX + size},${node.y} ${dotX},${node.y + size} ${dotX - size},${node.y}`
-          )
-          .attr('fill', isSelected ? color : '#161b22')
-          .attr('stroke', color)
-          .attr('stroke-width', 2);
-      } else {
-        nodeG
-          .append('circle')
-          .attr('cx', dotX)
-          .attr('cy', node.y)
-          .attr('r', NODE_RADIUS)
-          .attr('fill', isSelected ? color : '#161b22')
-          .attr('stroke', color)
-          .attr('stroke-width', 2);
-      }
-
-      // ─── LEFT SIDE: commit details (SHA, message, date) ───
-      // SHA label
-      nodeG
-        .append('text')
-        .attr('x', LABEL_LEFT_PAD)
-        .attr('y', node.y)
-        .attr('dy', '0.32em')
-        .attr('fill', isSelected ? '#dfe2eb' : '#c0c7d4')
-        .attr('font-size', '12px')
-        .attr('font-family', 'monospace')
-        .text(node.abbreviatedOid);
-
-      // Commit subject
-      const subject = node.message.split('\n')[0] ?? '';
-      const truncated = subject.length > 60 ? subject.slice(0, 60) + '…' : subject;
-
-      nodeG
-        .append('text')
-        .attr('x', LABEL_LEFT_PAD + SHA_WIDTH)
-        .attr('y', node.y)
-        .attr('dy', '0.32em')
-        .attr('fill', isSelected ? '#dfe2eb' : '#c0c7d4')
-        .attr('font-size', '12px')
-        .text(truncated);
-
-      // Date
-      nodeG
-        .append('text')
-        .attr('x', LABEL_LEFT_PAD + SHA_WIDTH + MSG_WIDTH)
-        .attr('y', node.y)
-        .attr('dy', '0.32em')
-        .attr('fill', '#8b949e')
-        .attr('font-size', '11px')
-        .text(formatDate(node.committedDate));
-
-      // ─── Tooltip on hover ───
-      nodeG
-        .on('mouseover', function (event: MouseEvent) {
-          // Highlight node
-          d3.select(this).selectAll('circle, polygon').attr('fill', color);
-
-          // Show tooltip
-          const authorName = node.author?.name ?? 'Unknown';
-          const authorLogin = node.author?.user?.login;
-          const authorLine = authorLogin
-            ? `${authorName} (@${authorLogin})`
-            : authorName;
-          const subjectFull = node.message.split('\n')[0] ?? '';
-          const commitBranches = branchMap?.get(node.oid);
-          const branchesHtml = commitBranches && commitBranches.length > 0
-            ? `<div style="font-size:11px;color:#8b949e;margin-top:3px;display:flex;flex-wrap:wrap;gap:4px">
-                ${commitBranches.map((b) => `<span style="background:rgba(88,166,255,0.15);color:#58a6ff;border:1px solid rgba(88,166,255,0.3);border-radius:3px;padding:0 4px;font-family:monospace">${escapeHtml(b)}</span>`).join('')}
-               </div>`
-            : '';
-
-          tooltip.innerHTML = `
-            <div style="font-weight:600;color:#dfe2eb;margin-bottom:4px;word-break:break-all">${escapeHtml(subjectFull)}</div>
-            <div style="display:flex;gap:12px;font-size:11px;color:#8b949e;margin-bottom:2px">
-              <span style="font-family:monospace;color:#58a6ff">${escapeHtml(node.abbreviatedOid)}</span>
-              <span>${escapeHtml(formatFullDate(node.committedDate))}</span>
-            </div>
-            <div style="font-size:11px;color:#c0c7d4">${escapeHtml(authorLine)}</div>
-            <div style="font-size:11px;color:#8b949e;margin-top:2px">
-              <span style="color:#3fb950">+${node.additions}</span>
-              <span style="margin-left:6px;color:#f85149">−${node.deletions}</span>
-              ${node.isMerge ? '<span style="margin-left:6px;color:#bc8cff">merge</span>' : ''}
-            </div>
-            ${branchesHtml}
-          `;
-          tooltip.style.opacity = '1';
-          tooltip.style.left = `${event.clientX + 12}px`;
-          tooltip.style.top = `${event.clientY - 10}px`;
-        })
-        .on('mousemove', function (event: MouseEvent) {
-          tooltip.style.left = `${event.clientX + 12}px`;
-          tooltip.style.top = `${event.clientY - 10}px`;
-        })
-        .on('mouseout', function () {
-          if (node.oid !== selectedOid) {
-            d3.select(this)
-              .selectAll('circle, polygon')
-              .attr('fill', isSelected ? color : '#161b22');
-          }
-          tooltip.style.opacity = '0';
+        let d: string;
+        let color: string;
+        if (x1 === x2) {
+          d = `M ${x1} ${y1} L ${x2} ${y2}`;
+          color = laneColor(child.lane);
+        } else if (pIdx === 0 || x2 < x1) {
+          // Branch starts here / first parent in another lane: leave the child going
+          // down in the child's lane, then turn into the parent's lane just above it.
+          const turnY = y2 - ROW_HEIGHT / 2;
+          const dir = x2 > x1 ? 1 : -1;
+          d = `M ${x1} ${y1} L ${x1} ${turnY - r} Q ${x1} ${turnY} ${x1 + dir * r} ${turnY} L ${x2 - dir * r} ${turnY} Q ${x2} ${turnY} ${x2} ${turnY + r} L ${x2} ${y2}`;
+          color = laneColor(pIdx === 0 ? child.lane : parent.lane);
+        } else {
+          // Merge: from the merge commit go sideways right away, then down the merged lane.
+          const turnY = y1 + ROW_HEIGHT / 2;
+          const dir = x2 > x1 ? 1 : -1;
+          d = `M ${x1} ${y1} L ${x1} ${turnY - r} Q ${x1} ${turnY} ${x1 + dir * r} ${turnY} L ${x2 - dir * r} ${turnY} Q ${x2} ${turnY} ${x2} ${turnY + r} L ${x2} ${y2}`;
+          color = laneColor(parent.lane);
+        }
+        out.push({
+          d,
+          color,
+          fromRow: child.row,
+          toRow: parent.row,
+          lanes: [child.lane, parent.lane],
         });
+      });
     }
+    return out;
+  }, [nodes, xGraph]);
 
-    // ─── Zoom: restore or fit-to-window ───
-    if (!commitsChanged && hasInitialFitRef.current) {
-      // Selection-only change → restore saved transform
-      zoom.transform(d3svg, zoomTransformRef.current);
-    } else {
-      // Commits changed or first render → fit to window
-      const totalW = totalContentWidth + 80;
-      const scaleX = viewWidth / totalW;
-      const scaleY = viewHeight / svgHeight;
-      const scale = Math.min(scaleX, scaleY, 2);
-      const contentW = totalW * scale;
-      const contentH = svgHeight * scale;
-      const tx = Math.max((viewWidth - contentW) / 2, 0);
-      const ty = Math.max((viewHeight - contentH) / 2, 8);
-      const t = d3.zoomIdentity.translate(tx, ty).scale(scale);
-      zoom.transform(d3svg, t);
-      zoomTransformRef.current = t;
-      hasInitialFitRef.current = true;
-    }
-  }, [nodes, selectedOid, onSelectCommit, commitFingerprint]);
-
-  // Re-fit on container resize
+  // Track viewport for virtualization and responsive columns.
   useEffect(() => {
-    const container = containerRef.current;
-    const svg = svgRef.current;
-    if (!container || !svg) return;
-
-    const observer = new ResizeObserver(() => {
-      const zoom = zoomBehaviorRef.current;
-      if (!zoom) return;
-      const d3svg = d3.select(svg);
-      const viewWidth = container.clientWidth;
-      const viewHeight = container.clientHeight || 600;
-      d3svg.attr('width', viewWidth).attr('height', viewHeight)
-        .attr('viewBox', `0 0 ${viewWidth} ${viewHeight}`);
-      // Restore current transform (don't reset)
-      zoom.transform(d3svg, zoomTransformRef.current);
-    });
-    observer.observe(container);
-    return () => observer.disconnect();
+    const el = scrollRef.current;
+    if (!el) return;
+    const update = () =>
+      setViewport({ top: el.scrollTop, left: el.scrollLeft, height: el.clientHeight, width: el.clientWidth });
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    el.addEventListener('scroll', update, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener('scroll', update);
+    };
   }, []);
 
-  if (commits.length === 0) {
+  const firstRow = Math.max(0, Math.floor(viewport.top / ROW_HEIGHT) - OVERSCAN_ROWS);
+  const lastRow = Math.min(nodes.length - 1, Math.ceil((viewport.top + viewport.height) / ROW_HEIGHT) + OVERSCAN_ROWS);
+  const visibleNodes = nodes.slice(firstRow, lastRow + 1);
+  const visibleEdges = edges.filter((e) => e.toRow >= firstRow && e.fromRow <= lastRow);
+
+  const scrollToRow = useCallback((row: number, behavior: ScrollBehavior = 'smooth') => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const top = row * ROW_HEIGHT;
+    if (top < el.scrollTop + ROW_HEIGHT || top > el.scrollTop + el.clientHeight - 2 * ROW_HEIGHT) {
+      el.scrollTo({ top: Math.max(0, top - el.clientHeight / 3), behavior });
+    }
+  }, []);
+
+  // Keep the selected commit in view when it changes from outside (e.g. deep link).
+  useEffect(() => {
+    if (!selectedOid) return;
+    const row = rowByOid.get(selectedOid);
+    if (row !== undefined) scrollToRow(row);
+  }, [selectedOid, rowByOid, scrollToRow]);
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (nodes.length === 0) return;
+    const current = selectedOid ? rowByOid.get(selectedOid) ?? -1 : -1;
+    let next: number | null = null;
+    if (e.key === 'ArrowDown' || e.key === 'j') next = Math.min(nodes.length - 1, current + 1);
+    else if (e.key === 'ArrowUp' || e.key === 'k') next = Math.max(0, current - 1);
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = nodes.length - 1;
+    else if (e.key === 'PageDown') next = Math.min(nodes.length - 1, current + Math.floor(viewport.height / ROW_HEIGHT));
+    else if (e.key === 'PageUp') next = Math.max(0, current - Math.floor(viewport.height / ROW_HEIGHT));
+    if (next !== null && next >= 0) {
+      e.preventDefault();
+      onSelectCommit(nodes[next]!.oid);
+      scrollToRow(next, 'auto');
+    }
+  };
+
+  const goToLatest = () => {
+    scrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  if (nodes.length === 0) {
     return (
       <div
         style={{
@@ -389,7 +243,7 @@ export default function GraphVisualization({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: '#8b949e',
+          color: TEXT_MUTED,
           fontSize: '0.875rem',
         }}
       >
@@ -398,71 +252,306 @@ export default function GraphVisualization({
     );
   }
 
+  const hovered = hoverRow !== null ? nodes[hoverRow] : null;
+  const activeLane = hoverLane;
+
   return (
-    <div
-      ref={containerRef}
-      style={{ width: '100%', height: '100%', overflow: 'hidden', position: 'relative' }}
-    >
-      <svg
-        ref={svgRef}
-        style={{ width: '100%', height: '100%', display: 'block' }}
-      />
-      {/* Re-center button */}
-      <button
-        onClick={recenter}
-        title="Re-center to latest commit"
+    <div style={{ width: '100%', height: '100%', position: 'relative', background: GRAPH_BG }}>
+      {/* Sticky column header */}
+      <div
         style={{
           position: 'absolute',
-          top: 12,
-          right: 12,
-          width: 36,
-          height: 36,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: '#21262d',
-          border: '1px solid #30363d',
-          borderRadius: 8,
-          color: '#c0c7d4',
-          cursor: 'pointer',
-          zIndex: 20,
-          transition: 'background 0.15s, border-color 0.15s',
-        }}
-        onMouseEnter={(e) => {
-          e.currentTarget.style.background = '#30363d';
-          e.currentTarget.style.borderColor = '#58a6ff';
-        }}
-        onMouseLeave={(e) => {
-          e.currentTarget.style.background = '#21262d';
-          e.currentTarget.style.borderColor = '#30363d';
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 28,
+          zIndex: 3,
+          background: '#010409',
+          borderBottom: '1px solid #21262d',
+          fontFamily: FONT_UI,
+          fontSize: 11,
+          fontWeight: 600,
+          letterSpacing: 0.4,
+          textTransform: 'uppercase',
+          color: TEXT_MUTED,
+          overflow: 'hidden',
         }}
       >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <circle cx="12" cy="12" r="8" />
-          <line x1="12" y1="2" x2="12" y2="6" />
-          <line x1="12" y1="18" x2="12" y2="22" />
-          <line x1="2" y1="12" x2="6" y2="12" />
-          <line x1="18" y1="12" x2="22" y2="12" />
-        </svg>
-      </button>
-      {/* Tooltip overlay */}
+        <div style={{ position: 'relative', height: '100%', width: contentWidth, transform: `translateX(${-viewport.left}px)` }}>
+          <span style={{ position: 'absolute', left: xSha, top: 8 }}>SHA</span>
+          <span style={{ position: 'absolute', left: xMsg, top: 8 }}>Message</span>
+          <span style={{ position: 'absolute', left: xAuthor, top: 8 }}>Author</span>
+          <span style={{ position: 'absolute', left: xDate, top: 8 }}>Date</span>
+          <span style={{ position: 'absolute', left: xGraph, top: 8 }}>Graph</span>
+        </div>
+      </div>
+
       <div
-        ref={tooltipRef}
-        style={{
-          position: 'fixed',
-          pointerEvents: 'none',
-          opacity: 0,
-          transition: 'opacity 0.15s',
-          background: '#1c2128',
-          border: '1px solid #30363d',
-          borderRadius: 8,
-          padding: '8px 12px',
-          maxWidth: 400,
-          zIndex: 100,
-          boxShadow: '0 4px 16px rgba(0,0,0,0.4)',
-          fontSize: '12px',
+        ref={scrollRef}
+        tabIndex={0}
+        role="grid"
+        aria-label="Commit history"
+        aria-rowcount={nodes.length}
+        onKeyDown={onKeyDown}
+        onMouseLeave={() => {
+          setHoverRow(null);
+          setHoverLane(null);
         }}
-      />
+        style={{
+          position: 'absolute',
+          top: 28,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          overflow: 'auto',
+          outline: 'none',
+        }}
+      >
+        <svg
+          width={contentWidth}
+          height={contentHeight}
+          style={{ display: 'block', fontFamily: FONT_UI }}
+          onMouseMove={(e) => {
+            const rect = (e.currentTarget as SVGSVGElement).getBoundingClientRect();
+            const row = Math.floor((e.clientY - rect.top) / ROW_HEIGHT);
+            setHoverRow(row >= 0 && row < nodes.length ? row : null);
+            const n = nodes[row];
+            const x = e.clientX - rect.left;
+            setHoverLane(n && x >= xGraph ? n.lane : null);
+          }}
+        >
+          {/* Row backgrounds (hover + selected) */}
+          {visibleNodes.map((n) => {
+            const isSel = n.oid === selectedOid;
+            const isHover = n.row === hoverRow;
+            if (!isSel && !isHover) return null;
+            return (
+              <rect
+                key={`bg-${n.oid}`}
+                x={0}
+                y={n.row * ROW_HEIGHT}
+                width={contentWidth}
+                height={ROW_HEIGHT}
+                fill={isSel ? ROW_SELECTED_BG : ROW_HOVER_BG}
+              />
+            );
+          })}
+
+          {/* Edges: background halo first so crossings stay readable, then the colored line */}
+          <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+            {visibleEdges.map((e, i) => (
+              <path key={`h-${i}`} d={e.d} stroke={GRAPH_BG} strokeWidth={EDGE_HALO_WIDTH} />
+            ))}
+            {visibleEdges.map((e, i) => {
+              const dim = activeLane !== null && !e.lanes.includes(activeLane);
+              return (
+                <path
+                  key={`e-${i}`}
+                  d={e.d}
+                  stroke={e.color}
+                  strokeWidth={EDGE_WIDTH}
+                  strokeOpacity={dim ? 0.25 : 0.95}
+                />
+              );
+            })}
+          </g>
+
+          {/* Rows: text + node */}
+          {visibleNodes.map((n) => {
+            const isSel = n.oid === selectedOid;
+            const color = laneColor(n.lane);
+            const y = n.row * ROW_HEIGHT;
+            const cy = n.y;
+            const subject = n.message.split('\n')[0] ?? '';
+            const labels = tipLabels.get(n.oid) ?? [];
+            const dimRow = activeLane !== null && n.lane !== activeLane;
+
+            // Branch pills sit at the start of the message column.
+            let pillX = xMsg;
+            const pills = labels.slice(0, 2).map((b) => {
+              const text = fitText(b, BRANCH_PILL_MAX - 14, PILL_FONT);
+              const w = Math.min(BRANCH_PILL_MAX, Math.ceil(text.length * 6.6) + 14);
+              const el = { b, text, x: pillX, w };
+              pillX += w + 6;
+              return el;
+            });
+            const extra = labels.length - pills.length;
+            const msgX = pills.length ? pillX + (extra > 0 ? 30 : 0) : xMsg;
+            const msgText = fitText(subject, xMsg + msgCol - msgX, MSG_FONT);
+            const authorName = n.author?.user?.login ?? n.author?.name ?? '';
+            const isMergeRow = n.isMerge;
+
+            return (
+              <g
+                key={n.oid}
+                role="row"
+                aria-rowindex={n.row + 1}
+                aria-selected={isSel}
+                style={{ cursor: 'pointer' }}
+                opacity={dimRow ? 0.45 : 1}
+                onClick={() => {
+                  onSelectCommit(n.oid);
+                  scrollRef.current?.focus({ preventScroll: true });
+                }}
+              >
+                {/* Invisible hit area for the whole row */}
+                <rect x={0} y={y} width={contentWidth} height={ROW_HEIGHT} fill="transparent" />
+
+                <text
+                  x={xSha}
+                  y={cy}
+                  dy="0.35em"
+                  fontFamily={FONT_MONO}
+                  fontSize={12}
+                  fill={isSel ? TEXT_PRIMARY : TEXT_SECONDARY}
+                >
+                  {n.abbreviatedOid}
+                </text>
+
+                {pills.map((p) => (
+                  <g key={`pill-${p.b}`}>
+                    <rect
+                      x={p.x}
+                      y={cy - 9}
+                      width={p.w}
+                      height={18}
+                      rx={9}
+                      fill={`${laneColor(n.lane)}26`}
+                      stroke={laneColor(n.lane)}
+                      strokeOpacity={0.7}
+                    />
+                    <text
+                      x={p.x + p.w / 2}
+                      y={cy}
+                      dy="0.35em"
+                      textAnchor="middle"
+                      fontSize={11}
+                      fontWeight={600}
+                      fill={TEXT_PRIMARY}
+                    >
+                      <title>{p.b}</title>
+                      {p.text}
+                    </text>
+                  </g>
+                ))}
+                {extra > 0 && (
+                  <text x={pillX} y={cy} dy="0.35em" fontSize={11} fill={TEXT_MUTED}>
+                    <title>{labels.slice(pills.length).join(', ')}</title>+{extra}
+                  </text>
+                )}
+
+                <text
+                  x={msgX}
+                  y={cy}
+                  dy="0.35em"
+                  fontSize={13}
+                  fill={isMergeRow && !isSel ? TEXT_MUTED : TEXT_PRIMARY}
+                  fontWeight={isSel ? 600 : 400}
+                >
+                  <title>{subject}</title>
+                  {msgText}
+                </text>
+
+                <text x={xAuthor} y={cy} dy="0.35em" fontSize={12} fill={TEXT_SECONDARY}>
+                  {fitText(authorName, AUTHOR_COL, `12px ${FONT_UI}`)}
+                </text>
+
+                <text x={xDate} y={cy} dy="0.35em" fontSize={12} fill={TEXT_SECONDARY}>
+                  <title>{formatFullDate(n.committedDate)}</title>
+                  {formatDate(n.committedDate)}
+                </text>
+
+                {/* Node */}
+                {isSel && (
+                  <circle
+                    cx={xGraph + n.x}
+                    cy={cy}
+                    r={NODE_RADIUS + 4}
+                    fill="none"
+                    stroke={color}
+                    strokeWidth={2}
+                    strokeOpacity={0.6}
+                  />
+                )}
+                <circle
+                  cx={xGraph + n.x}
+                  cy={cy}
+                  r={isMergeRow ? NODE_RADIUS - 1 : NODE_RADIUS}
+                  fill={isMergeRow ? GRAPH_BG : color}
+                  stroke={color}
+                  strokeWidth={2}
+                />
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+
+      {/* Hover card: author + full date + full message, next to the hovered row */}
+      {hovered && (
+        <div
+          style={{
+            position: 'absolute',
+            left: Math.max(8, Math.min(xMsg + 24 - viewport.left, viewport.width - 380)),
+            top: Math.min(
+              28 + (hovered.row + 1) * ROW_HEIGHT - viewport.top + 4,
+              28 + viewport.height - 110
+            ),
+            maxWidth: 360,
+            pointerEvents: 'none',
+            background: '#161b22',
+            border: '1px solid #30363d',
+            borderRadius: 8,
+            padding: '8px 12px',
+            boxShadow: '0 8px 24px rgba(1,4,9,0.6)',
+            zIndex: 4,
+            fontFamily: FONT_UI,
+            fontSize: 12,
+            color: TEXT_SECONDARY,
+          }}
+        >
+          <div style={{ color: TEXT_PRIMARY, fontWeight: 600, marginBottom: 4, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+            {hovered.message.split('\n')[0]}
+          </div>
+          <div>
+            {hovered.author?.name ?? 'Unknown'}
+            {hovered.author?.user?.login ? ` (@${hovered.author.user.login})` : ''} · {formatFullDate(hovered.committedDate)}
+          </div>
+          <div style={{ marginTop: 2 }}>
+            <span style={{ fontFamily: FONT_MONO }}>{hovered.abbreviatedOid}</span>
+            <span style={{ color: '#3fb950', marginLeft: 8 }}>+{hovered.additions}</span>
+            <span style={{ color: '#f85149', marginLeft: 6 }}>−{hovered.deletions}</span>
+            {hovered.isMerge && <span style={{ color: '#a98bf5', marginLeft: 8 }}>merge</span>}
+          </div>
+        </div>
+      )}
+
+      {/* Back to latest */}
+      <button
+        onClick={goToLatest}
+        title="Scroll to latest commit"
+        aria-label="Scroll to latest commit"
+        style={{
+          position: 'absolute',
+          bottom: 16,
+          right: 20,
+          height: 32,
+          padding: '0 12px',
+          display: viewport.top > ROW_HEIGHT * 3 ? 'flex' : 'none',
+          alignItems: 'center',
+          gap: 6,
+          background: '#21262d',
+          border: '1px solid #30363d',
+          borderRadius: 16,
+          color: TEXT_PRIMARY,
+          fontSize: 12,
+          cursor: 'pointer',
+          zIndex: 5,
+          boxShadow: '0 4px 12px rgba(1,4,9,0.5)',
+        }}
+      >
+        ↑ Latest
+      </button>
     </div>
   );
 }
