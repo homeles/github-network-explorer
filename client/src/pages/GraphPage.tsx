@@ -9,6 +9,7 @@ import CommitDetail from '../components/CommitDetail.js';
 import BranchSelector from '../components/BranchSelector.js';
 import { useDateRange } from '../contexts/DateRangeContext.js';
 import DateRangePicker from '../components/DateRangePicker.js';
+import Icon from '../components/Icon.js';
 
 export default function GraphPage() {
   const { owner, repo } = useParams<{ owner: string; repo: string }>();
@@ -152,9 +153,9 @@ export default function GraphPage() {
               fontSize: '0.8125rem',
             }}
           >
-            <span title="Stars">⭐ {overview.stargazerCount.toLocaleString()}</span>
-            <span title="Forks">🍴 {overview.forkCount.toLocaleString()}</span>
-            <span title="Watchers">👁 {overview.watcherCount.toLocaleString()}</span>
+            <span title="Stars" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="star" size={16} /> {overview.stargazerCount.toLocaleString()}</span>
+            <span title="Forks" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="repo-forked" size={16} /> {overview.forkCount.toLocaleString()}</span>
+            <span title="Watchers" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="eye" size={16} /> {overview.watcherCount.toLocaleString()}</span>
             {overview.isPrivate && (
               <span
                 style={{
@@ -223,7 +224,7 @@ export default function GraphPage() {
                 color: '#f85149',
               }}
             >
-              <span style={{ fontSize: '1.5rem' }}>⚠</span>
+              <Icon name="alert" size={24} />
               <span style={{ fontSize: '0.875rem' }}>
                 Failed to load commits: {(error as Error).message}
               </span>

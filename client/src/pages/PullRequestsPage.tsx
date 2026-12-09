@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../lib/api.js';
@@ -6,61 +6,39 @@ import type { PullRequest } from '../lib/api.js';
 import { useDateRange } from '../contexts/DateRangeContext.js';
 import DateRangePicker from '../components/DateRangePicker.js';
 import { useUpdateSearchParams, useDateRangeParams } from '../hooks/useUrlParams.js';
+import Icon from '../components/Icon.js';
+import type { IconName } from '../lib/octicons.js';
+import {
+  PageHeader,
+  Tabs,
+  type TabItem,
+  MenuButton,
+  MenuItem,
+  LoadingState,
+  EmptyState,
+  Avatar,
+  RelativeTime,
+} from '../components/ui.js';
 
 type PRState = 'ALL' | 'OPEN' | 'CLOSED' | 'MERGED';
 type SortMode = 'newest' | 'oldest' | 'most-comments' | 'most-reviews';
 
-function timeAgo(dateStr: string): string {
-  const diff = Date.now() - new Date(dateStr).getTime();
-  const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  if (days < 30) return `${days}d ago`;
-  const months = Math.floor(days / 30);
-  if (months < 12) return `${months}mo ago`;
-  return `${Math.floor(months / 12)}y ago`;
+const STATE_STYLE: Record<string, { icon: IconName; color: string; tone: string; label: string }> = {
+  OPEN: { icon: 'git-pull-request', color: 'var(--success-fg)', tone: 'success', label: 'Open' },
+  MERGED: { icon: 'git-merge', color: 'var(--done-fg)', tone: 'done', label: 'Merged' },
+  CLOSED: { icon: 'git-pull-request-closed', color: 'var(--danger-fg)', tone: 'danger', label: 'Closed' },
+};
+
+function stateStyle(state: string) {
+  return STATE_STYLE[state] ?? STATE_STYLE.CLOSED!;
 }
 
 function StateBadge({ state }: { state: string }) {
-  let bg: string;
-  let color: string;
-  let label: string;
-
-  switch (state) {
-    case 'OPEN':
-      bg = 'rgba(63,185,80,0.15)';
-      color = '#3fb950';
-      label = 'Open';
-      break;
-    case 'MERGED':
-      bg = 'rgba(188,140,255,0.15)';
-      color = '#bc8cff';
-      label = 'Merged';
-      break;
-    default:
-      bg = 'rgba(248,81,73,0.15)';
-      color = '#f85149';
-      label = 'Closed';
-  }
-
+  const st = stateStyle(state);
   return (
-    <span
-      style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 4,
-        background: bg,
-        color,
-        borderRadius: 12,
-        padding: '2px 8px',
-        fontSize: '0.75rem',
-        fontWeight: 600,
-        whiteSpace: 'nowrap',
-      }}
-    >
-      {label}
+    <span className="gx-label" data-tone={st.tone}>
+      <Icon name={st.icon} size={12} />
+      {st.label}
     </span>
   );
 }
@@ -69,26 +47,35 @@ type CheckNode =
   | { name: string; conclusion: string | null; status: string; detailsUrl: string | null }
   | { context: string; state: string; targetUrl: string | null };
 
+function checkTone(st: string): { icon: IconName; color: string } {
+  const s = st.toUpperCase();
+  if (s === 'SUCCESS') return { icon: 'check-circle-fill', color: 'var(--success-fg)' };
+  if (s === 'FAILURE' || s === 'ERROR' || s === 'TIMED_OUT' || s === 'STARTUP_FAILURE' || s === 'ACTION_REQUIRED')
+    return { icon: 'x-circle-fill', color: 'var(--danger-fg)' };
+  if (s === 'SKIPPED' || s === 'NEUTRAL' || s === 'CANCELLED' || s === 'STALE')
+    return { icon: 'skip-fill', color: 'var(--text-muted)' };
+  return { icon: 'dot-fill', color: 'var(--attention-fg)' };
+}
+
 function CIStatusIcon({ rollup }: { pr: PullRequest; rollup: PullRequest['statusCheckRollup'] }) {
   const [showTooltip, setShowTooltip] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
 
   if (!rollup) {
     return (
-      <span title="No CI status" style={{ fontSize: '0.875rem', cursor: 'default' }}>
-        ⚪
+      <span title="No CI status" style={{ display: 'inline-flex', width: 16, justifyContent: 'center', color: 'var(--border-primary)' }}>
+        <Icon name="circle" size={14} />
       </span>
     );
   }
 
-  const icon =
+  const summary =
     rollup.state === 'SUCCESS'
-      ? '✅'
+      ? { icon: 'check' as IconName, color: 'var(--success-fg)', label: 'All checks passed' }
       : rollup.state === 'FAILURE' || rollup.state === 'ERROR'
-        ? '❌'
+        ? { icon: 'x' as IconName, color: 'var(--danger-fg)', label: 'Some checks failed' }
         : rollup.state === 'PENDING'
-          ? '⏳'
-          : '⚪';
+          ? { icon: 'dot-fill' as IconName, color: 'var(--attention-fg)', label: 'Checks in progress' }
+          : { icon: 'circle' as IconName, color: 'var(--text-muted)', label: 'Checks' };
 
   const checks = rollup.contexts.nodes;
 
@@ -105,64 +92,51 @@ function CIStatusIcon({ rollup }: { pr: PullRequest; rollup: PullRequest['status
 
   return (
     <div
-      ref={containerRef}
       style={{ position: 'relative', display: 'inline-flex' }}
       onMouseEnter={() => setShowTooltip(true)}
       onMouseLeave={() => setShowTooltip(false)}
     >
-      <span style={{ fontSize: '0.875rem', cursor: 'default' }}>{icon}</span>
+      <span title={summary.label} style={{ display: 'inline-flex', cursor: 'default', color: summary.color }}>
+        <Icon name={summary.icon} size={16} />
+      </span>
       {showTooltip && checks.length > 0 && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 'calc(100% + 6px)',
-            right: 0,
-            background: '#1c2128',
-            border: '1px solid #30363d',
-            borderRadius: 8,
-            padding: '8px 10px',
-            minWidth: 220,
-            maxWidth: 340,
-            zIndex: 200,
-            boxShadow: '0 4px 16px rgba(0,0,0,0.4)',
-            fontSize: '11px',
-          }}
-        >
+        <div className="gx-menu" style={{ top: 'calc(100% + 6px)', minWidth: 260, maxWidth: 380, zIndex: 200, cursor: 'default' }}>
+          <div className="gx-menu-title" style={{ color: summary.color }}>{summary.label}</div>
           {checks.map((c, i) => {
             const name = getCheckName(c);
             const st = getCheckState(c);
             const url = getCheckUrl(c);
-            const stColor =
-              st === 'SUCCESS' || st === 'success'
-                ? '#3fb950'
-                : st === 'FAILURE' || st === 'failure' || st === 'ERROR' || st === 'error'
-                  ? '#f85149'
-                  : '#d29922';
+            const tone = checkTone(st);
             return (
               <div
                 key={i}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '6px',
-                  padding: '3px 0',
-                  borderBottom: i < checks.length - 1 ? '1px solid #21262d' : 'none',
+                  gap: 8,
+                  padding: '6px 8px',
+                  borderTop: i > 0 ? '1px solid var(--border-secondary)' : 'none',
+                  fontSize: 13,
                 }}
               >
-                <span style={{ color: stColor, flexShrink: 0 }}>●</span>
+                <span style={{ color: tone.color, display: 'inline-flex' }}>
+                  <Icon name={tone.icon} size={14} />
+                </span>
                 {url ? (
                   <a
                     href={url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    style={{ color: '#58a6ff', textDecoration: 'none', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                    className="gx-link"
+                    onClick={(e) => e.stopPropagation()}
+                    style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                   >
                     {name}
                   </a>
                 ) : (
-                  <span style={{ color: '#dfe2eb', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
+                  <span style={{ color: 'var(--text-primary)', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{name}</span>
                 )}
-                <span style={{ color: '#8b949e', flexShrink: 0 }}>{st}</span>
+                <span style={{ color: 'var(--text-muted)', flexShrink: 0, fontSize: 12, textTransform: 'lowercase' }}>{st}</span>
               </div>
             );
           })}
@@ -171,6 +145,12 @@ function CIStatusIcon({ rollup }: { pr: PullRequest; rollup: PullRequest['status
     </div>
   );
 }
+
+const REVIEW_RING: Record<string, string> = {
+  APPROVED: 'var(--success-fg)',
+  CHANGES_REQUESTED: 'var(--danger-fg)',
+  COMMENTED: 'var(--attention-fg)',
+};
 
 function ReviewerAvatars({ pr }: { pr: PullRequest }) {
   // Build a merged list: requested reviewers + people who reviewed
@@ -199,32 +179,12 @@ function ReviewerAvatars({ pr }: { pr: PullRequest }) {
   if (allReviewers.length === 0) return null;
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-      {allReviewers.slice(0, 5).map((r) => {
-        const ringColor =
-          r.state === 'APPROVED'
-            ? '#3fb950'
-            : r.state === 'CHANGES_REQUESTED'
-              ? '#f85149'
-              : r.state === 'COMMENTED'
-                ? '#d29922'
-                : '#484f58';
-        return (
-          <img
-            key={r.login}
-            src={r.avatarUrl}
-            alt={r.login}
-            title={`${r.login}: ${r.state}`}
-            style={{
-              width: 22,
-              height: 22,
-              borderRadius: '50%',
-              border: `2px solid ${ringColor}`,
-              flexShrink: 0,
-            }}
-          />
-        );
-      })}
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+      {allReviewers.slice(0, 5).map((r) => (
+        <span key={r.login} title={`${r.login}: ${r.state.replace(/_/g, ' ').toLowerCase()}`} style={{ display: 'inline-flex' }}>
+          <Avatar src={r.avatarUrl} alt={r.login} size={20} ring={REVIEW_RING[r.state] ?? '#6e7681'} />
+        </span>
+      ))}
     </div>
   );
 }
@@ -237,305 +197,114 @@ const SORT_LABELS: Record<SortMode, string> = {
 };
 
 function SortDropdown({ sortMode, setSortMode }: { sortMode: SortMode; setSortMode: (m: SortMode) => void }) {
-  const [open, setOpen] = useState(false);
   const modes: SortMode[] = ['newest', 'oldest', 'most-comments', 'most-reviews'];
   return (
-    <div style={{ position: 'relative' }}>
-      <button
-        onClick={() => setOpen((o) => !o)}
-        style={{
-          background: '#161b22',
-          border: '1px solid #30363d',
-          borderRadius: 6,
-          color: '#dfe2eb',
-          padding: '0.25rem 0.625rem',
-          fontSize: '0.8125rem',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.25rem',
-        }}
-      >
-        Sort: {SORT_LABELS[sortMode]}
-        <span style={{ color: '#8b949e', fontSize: '0.6875rem' }}>▼</span>
-      </button>
-      {open && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 'calc(100% + 4px)',
-            right: 0,
-            background: '#161b22',
-            border: '1px solid #30363d',
-            borderRadius: 6,
-            zIndex: 100,
-            minWidth: 140,
-            boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-          }}
-        >
+    <MenuButton icon="sort-desc" label={<>Sort: {SORT_LABELS[sortMode]}</>} minWidth={180}>
+      {(close) => (
+        <>
+          <div className="gx-menu-title">Sort by</div>
           {modes.map((m) => (
-            <button
-              key={m}
-              onClick={() => { setSortMode(m); setOpen(false); }}
-              style={{
-                display: 'block',
-                width: '100%',
-                textAlign: 'left',
-                background: sortMode === m ? 'rgba(88,166,255,0.12)' : 'transparent',
-                border: 'none',
-                color: sortMode === m ? '#58a6ff' : '#dfe2eb',
-                padding: '0.4rem 0.75rem',
-                fontSize: '0.8125rem',
-                cursor: 'pointer',
-              }}
-            >
+            <MenuItem key={m} selected={sortMode === m} onSelect={() => { setSortMode(m); close(); }}>
               {SORT_LABELS[m]}
-            </button>
+            </MenuItem>
           ))}
-        </div>
+        </>
       )}
-    </div>
+    </MenuButton>
   );
 }
 
 function FilterDropdown({
   label,
+  icon,
   options,
   value,
   onChange,
 }: {
   label: string;
+  icon: IconName;
   options: string[];
   value: string;
   onChange: (v: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
   if (options.length === 0) return null;
   return (
-    <div style={{ position: 'relative' }}>
-      <button
-        onClick={() => setOpen((o) => !o)}
-        style={{
-          background: value ? 'rgba(88,166,255,0.12)' : '#161b22',
-          border: `1px solid ${value ? '#58a6ff' : '#30363d'}`,
-          borderRadius: 6,
-          color: value ? '#58a6ff' : '#dfe2eb',
-          padding: '0.25rem 0.625rem',
-          fontSize: '0.8125rem',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.25rem',
-          whiteSpace: 'nowrap',
-        }}
-      >
-        {label}{value ? `: ${value}` : ''}
-        <span style={{ color: '#8b949e', fontSize: '0.6875rem' }}>▼</span>
-      </button>
-      {open && (
-        <div
-          style={{
-            position: 'absolute',
-            top: 'calc(100% + 4px)',
-            right: 0,
-            background: '#161b22',
-            border: '1px solid #30363d',
-            borderRadius: 6,
-            zIndex: 100,
-            minWidth: 160,
-            maxHeight: 240,
-            overflowY: 'auto',
-            boxShadow: '0 4px 12px rgba(0,0,0,0.4)',
-          }}
-        >
-          <button
-            onClick={() => { onChange(''); setOpen(false); }}
-            style={{
-              display: 'block',
-              width: '100%',
-              textAlign: 'left',
-              background: !value ? 'rgba(88,166,255,0.12)' : 'transparent',
-              border: 'none',
-              color: !value ? '#58a6ff' : '#8b949e',
-              padding: '0.4rem 0.75rem',
-              fontSize: '0.8125rem',
-              cursor: 'pointer',
-            }}
-          >
+    <MenuButton icon={icon} active={!!value} label={<>{label}{value ? `: ${value}` : ''}</>} minWidth={200}>
+      {(close) => (
+        <>
+          <div className="gx-menu-title">Filter by {label.toLowerCase()}</div>
+          <MenuItem selected={!value} onSelect={() => { onChange(''); close(); }}>
             All
-          </button>
+          </MenuItem>
           {options.map((opt) => (
-            <button
-              key={opt}
-              onClick={() => { onChange(opt); setOpen(false); }}
-              style={{
-                display: 'block',
-                width: '100%',
-                textAlign: 'left',
-                background: value === opt ? 'rgba(88,166,255,0.12)' : 'transparent',
-                border: 'none',
-                color: value === opt ? '#58a6ff' : '#dfe2eb',
-                padding: '0.4rem 0.75rem',
-                fontSize: '0.8125rem',
-                cursor: 'pointer',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
-              }}
-            >
+            <MenuItem key={opt} selected={value === opt} onSelect={() => { onChange(opt); close(); }}>
               {opt}
-            </button>
+            </MenuItem>
           ))}
-        </div>
+        </>
       )}
-    </div>
+    </MenuButton>
   );
 }
 
 function PRRow({ pr }: { pr: PullRequest }) {
+  const st = stateStyle(pr.state);
   return (
     <a
       href={pr.url}
       target="_blank"
       rel="noopener noreferrer"
-      style={{
-        display: 'flex',
-        alignItems: 'flex-start',
-        gap: '0.75rem',
-        padding: '0.875rem 1rem',
-        borderBottom: '1px solid #21262d',
-        textDecoration: 'none',
-        color: 'inherit',
-        transition: 'background 0.1s',
-      }}
-      onMouseOver={(e) => {
-        (e.currentTarget as HTMLAnchorElement).style.background = '#161b22';
-      }}
-      onMouseOut={(e) => {
-        (e.currentTarget as HTMLAnchorElement).style.background = 'transparent';
-      }}
+      className="gx-row"
+      data-interactive="true"
+      style={{ alignItems: 'flex-start', padding: '0.75rem 1rem' }}
     >
-      {/* Avatar */}
-      {pr.author ? (
-        <img
-          src={pr.author.avatarUrl}
-          alt={pr.author.login}
-          style={{
-            width: 32,
-            height: 32,
-            borderRadius: '50%',
-            border: '1px solid #30363d',
-            flexShrink: 0,
-            marginTop: 2,
-          }}
-        />
-      ) : (
-        <div
-          style={{
-            width: 32,
-            height: 32,
-            borderRadius: '50%',
-            background: '#21262d',
-            flexShrink: 0,
-            marginTop: 2,
-          }}
-        />
-      )}
+      {/* State icon */}
+      <span style={{ color: st.color, display: 'inline-flex', marginTop: 2 }} title={st.label}>
+        <Icon name={st.icon} size={16} />
+      </span>
 
       {/* Main content */}
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <StateBadge state={pr.state} />
-          <span
-            style={{
-              color: '#dfe2eb',
-              fontWeight: 600,
-              fontSize: '0.9375rem',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              flex: 1,
-              minWidth: 0,
-            }}
-          >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+          <span className="gx-row-title" data-link="true" style={{ minWidth: 0 }}>
             {pr.title}
           </span>
-          <span style={{ color: '#8b949e', fontSize: '0.8125rem', flexShrink: 0 }}>
-            #{pr.number}
-          </span>
+          <StateBadge state={pr.state} />
         </div>
 
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.75rem',
-            marginTop: '0.375rem',
-            flexWrap: 'wrap',
-          }}
-        >
-          {/* Branch info */}
-          <span style={{ color: '#8b949e', fontSize: '0.8125rem' }}>
-            <span
-              style={{
-                background: '#161b22',
-                border: '1px solid #30363d',
-                borderRadius: 4,
-                padding: '1px 5px',
-                fontFamily: 'monospace',
-                fontSize: '0.75rem',
-                color: '#58a6ff',
-              }}
-            >
-              {pr.headRefName}
-            </span>
-            <span style={{ margin: '0 4px', color: '#8b949e' }}>→</span>
-            <span
-              style={{
-                background: '#161b22',
-                border: '1px solid #30363d',
-                borderRadius: 4,
-                padding: '1px 5px',
-                fontFamily: 'monospace',
-                fontSize: '0.75rem',
-                color: '#8b949e',
-              }}
-            >
-              {pr.baseRefName}
-            </span>
-          </span>
-
-          {/* Author */}
+        <div className="gx-meta" style={{ marginTop: '0.375rem' }}>
+          <span>#{pr.number}</span>
           {pr.author && (
-            <span style={{ color: '#8b949e', fontSize: '0.8125rem' }}>
-              by{' '}
-              <span style={{ color: '#c0c7d4' }}>{pr.author.login}</span>
+            <span>
+              <Avatar src={pr.author.avatarUrl} alt={pr.author.login} size={16} />
+              <span style={{ color: 'var(--text-secondary)' }}>{pr.author.login}</span>
             </span>
           )}
-
-          {/* Age */}
-          <span style={{ color: '#8b949e', fontSize: '0.8125rem' }}>
-            {timeAgo(pr.createdAt)}
+          <span>
+            opened <RelativeTime date={pr.createdAt} />
           </span>
-
-          {/* Commits */}
-          {pr.commits.totalCount > 0 && (
-            <span style={{ color: '#8b949e', fontSize: '0.8125rem' }}>
-              {pr.commits.totalCount} commit{pr.commits.totalCount !== 1 ? 's' : ''}
-            </span>
-          )}
-
-          {/* Reviews */}
-          {pr.reviews.totalCount > 0 && (
-            <span style={{ color: '#8b949e', fontSize: '0.8125rem' }}>
-              {pr.reviews.totalCount} review{pr.reviews.totalCount !== 1 ? 's' : ''}
-            </span>
-          )}
+          <span style={{ minWidth: 0 }}>
+            <span className="gx-chip" title={pr.headRefName}>{pr.headRefName}</span>
+            <Icon name="arrow-right" size={12} />
+            <span className="gx-chip" data-tone="neutral" title={pr.baseRefName}>{pr.baseRefName}</span>
+          </span>
         </div>
       </div>
 
-      {/* Reviewer avatars */}
-      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: '0.5rem', marginTop: 2 }}>
+      {/* Right side: counts, reviewers, CI */}
+      <div style={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: '1rem', marginTop: 1 }}>
+        <div className="gx-meta" style={{ flexWrap: 'nowrap' }}>
+          {pr.commits.totalCount > 0 && (
+            <span title={`${pr.commits.totalCount} commit${pr.commits.totalCount !== 1 ? 's' : ''}`}>
+              <Icon name="git-commit" size={16} /> {pr.commits.totalCount}
+            </span>
+          )}
+          {pr.reviews.totalCount > 0 && (
+            <span title={`${pr.reviews.totalCount} review${pr.reviews.totalCount !== 1 ? 's' : ''}`}>
+              <Icon name="code-review" size={16} /> {pr.reviews.totalCount}
+            </span>
+          )}
+        </div>
         <ReviewerAvatars pr={pr} />
         <CIStatusIcon pr={pr} rollup={pr.statusCheckRollup} />
       </div>
@@ -585,26 +354,14 @@ export default function PullRequestsPage() {
   });
 
   if (!owner || !repo) {
-    return (
-      <div
-        style={{
-          height: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: '#8b949e',
-        }}
-      >
-        Repository not specified
-      </div>
-    );
+    return <EmptyState icon="repo" title="Repository not specified" />;
   }
 
-  const tabs: { label: string; value: PRState }[] = [
-    { label: 'All', value: 'ALL' },
-    { label: 'Open', value: 'OPEN' },
-    { label: 'Closed', value: 'CLOSED' },
-    { label: 'Merged', value: 'MERGED' },
+  const tabs: TabItem<PRState>[] = [
+    { id: 'ALL', label: 'All', icon: 'git-pull-request' },
+    { id: 'OPEN', label: 'Open', icon: 'git-pull-request' },
+    { id: 'CLOSED', label: 'Closed', icon: 'git-pull-request-closed' },
+    { id: 'MERGED', label: 'Merged', icon: 'git-merge' },
   ];
 
   // Compute unique authors and reviewers for filter dropdowns
@@ -655,186 +412,61 @@ export default function PullRequestsPage() {
   const totalCount = sortedPrs.length;
   const filteredCount = filteredPrs.length;
 
+  const stateLabel = activeState === 'ALL' ? '' : activeState.toLowerCase() + ' ';
+
   return (
-    <div
-      style={{
-        height: '100%',
-        display: 'flex',
-        flexDirection: 'column',
-        background: '#0d1117',
-        overflow: 'hidden',
-      }}
-    >
-      {/* Toolbar */}
-      <div
-        style={{
-          padding: '0.75rem 1rem',
-          borderBottom: '1px solid #21262d',
-          background: '#161b22',
-          flexShrink: 0,
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.5rem',
-          flexWrap: 'wrap',
-        }}
-      >
-        <span style={{ fontSize: '1rem', marginRight: '0.25rem' }}>📋</span>
-        <span
-          style={{ color: '#dfe2eb', fontWeight: 600, fontSize: '0.9375rem' }}
-        >
-          Pull Requests
-        </span>
-        <span style={{ color: '#8b949e', fontSize: '0.875rem' }}>
-          {owner}/{repo}
-        </span>
-        <div style={{ flexGrow: 1 }} />
-
-        {/* Date range picker */}
+    <div className="gx-page">
+      <PageHeader icon="git-pull-request" title="Pull requests" subtitle={`${owner}/${repo}`}>
         <DateRangePicker />
-
-        {/* Author filter */}
-        <FilterDropdown
-          label="Author"
-          options={uniqueAuthors}
-          value={authorFilter}
-          onChange={setAuthorFilter}
-        />
-
-        {/* Reviewer filter */}
-        <FilterDropdown
-          label="Reviewer"
-          options={uniqueReviewers}
-          value={reviewerFilter}
-          onChange={setReviewerFilter}
-        />
-
-        {/* Sort dropdown */}
+        <FilterDropdown label="Author" icon="person" options={uniqueAuthors} value={authorFilter} onChange={setAuthorFilter} />
+        <FilterDropdown label="Reviewer" icon="eye" options={uniqueReviewers} value={reviewerFilter} onChange={setReviewerFilter} />
         <SortDropdown sortMode={sortMode} setSortMode={setSortMode} />
-      </div>
+      </PageHeader>
 
-      {/* Tabs */}
-      <div
-        style={{
-          display: 'flex',
-          gap: 0,
-          borderBottom: '1px solid #21262d',
-          background: '#161b22',
-          flexShrink: 0,
-          padding: '0 1rem',
-          alignItems: 'center',
-        }}
-      >
-        {tabs.map((tab) => (
-          <button
-            key={tab.value}
-            onClick={() => setActiveState(tab.value)}
-            style={{
-              background: 'transparent',
-              border: 'none',
-              borderBottom: activeState === tab.value ? '2px solid #58a6ff' : '2px solid transparent',
-              color: activeState === tab.value ? '#dfe2eb' : '#8b949e',
-              padding: '0.625rem 0.875rem',
-              fontSize: '0.875rem',
-              cursor: 'pointer',
-              fontWeight: activeState === tab.value ? 600 : 400,
-              transition: 'color 0.15s',
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
-
-        {/* Filter count badge */}
-        {isFiltered && !isLoading && prs && filteredCount < totalCount && (
-          <span
-            style={{
-              marginLeft: 'auto',
-              color: '#8b949e',
-              fontSize: '0.8125rem',
-              background: '#161b22',
-              border: '1px solid #21262d',
-              borderRadius: 12,
-              padding: '0.15rem 0.6rem',
-            }}
-          >
-            Showing {filteredCount} of {totalCount} PRs
-          </span>
-        )}
-      </div>
+      <Tabs
+        label="Pull request state"
+        items={tabs}
+        value={activeState}
+        onChange={setActiveState}
+        aside={
+          isFiltered && !isLoading && prs && filteredCount < totalCount ? (
+            <span className="gx-label" data-tone="neutral">
+              <Icon name="filter" size={12} />
+              Showing {filteredCount} of {totalCount} PRs
+            </span>
+          ) : !isLoading && prs ? (
+            <span style={{ color: 'var(--text-muted)', fontSize: 13 }}>
+              {filteredCount.toLocaleString()} {stateLabel}pull request{filteredCount !== 1 ? 's' : ''}
+            </span>
+          ) : null
+        }
+      />
 
       {/* Content */}
-      <div style={{ flex: 1, overflow: 'auto' }}>
+      <div className="gx-scroll">
         {isLoading ? (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              height: '200px',
-              gap: '0.75rem',
-              color: '#8b949e',
-            }}
-          >
-            <div
-              style={{
-                width: 20,
-                height: 20,
-                border: '2px solid #30363d',
-                borderTopColor: '#58a6ff',
-                borderRadius: '50%',
-                animation: 'spin 0.8s linear infinite',
-              }}
-            />
-            Loading pull requests...
-            <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-          </div>
+          <LoadingState label="Loading pull requests…" />
         ) : error ? (
-          <div
-            style={{
-              padding: '2rem',
-              color: '#f85149',
-              textAlign: 'center',
-              fontSize: '0.875rem',
-            }}
-          >
-            {error instanceof Error ? error.message : 'Failed to load pull requests'}
-          </div>
+          <EmptyState
+            icon="alert"
+            tone="danger"
+            title="Couldn't load pull requests"
+            description={error instanceof Error ? error.message : 'Failed to load pull requests'}
+          />
         ) : !prs || prs.length === 0 ? (
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              height: '200px',
-              gap: '0.5rem',
-              color: '#8b949e',
-            }}
-          >
-            <span style={{ fontSize: '2rem' }}>📋</span>
-            <span style={{ fontSize: '0.9375rem' }}>
-              No {activeState === 'ALL' ? '' : activeState.toLowerCase() + ' '}pull requests
-            </span>
+          <div className="gx-box">
+            <EmptyState icon="git-pull-request" title={`No ${stateLabel}pull requests`} />
           </div>
         ) : filteredPrs.length === 0 ? (
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              height: '200px',
-              gap: '0.5rem',
-              color: '#8b949e',
-            }}
-          >
-            <span style={{ fontSize: '2rem' }}>📋</span>
-            <span style={{ fontSize: '0.9375rem' }}>
-              No pull requests match the current filters
-            </span>
+          <div className="gx-box">
+            <EmptyState
+              icon="filter"
+              title="No pull requests match the current filters"
+              description="Try a wider date range or clear the author and reviewer filters."
+            />
           </div>
         ) : (
-          <div>
+          <div className="gx-box" data-overflow="visible">
             {filteredPrs.map((pr) => (
               <PRRow key={pr.number} pr={pr} />
             ))}

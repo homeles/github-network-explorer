@@ -1,6 +1,4 @@
-import { useEffect, useRef } from 'react';
-import * as d3 from 'd3';
-import { escapeHtml } from '../lib/html.js';
+import { useState } from 'react';
 
 interface Contributor {
   login: string | null;
@@ -17,154 +15,107 @@ interface Props {
 
 const MAX_SHOWN = 20;
 
+/**
+ * Ranked contributor list: avatar + name, stacked additions/deletions bar
+ * (scaled to the top contributor) and exact numbers on the right.
+ */
 export default function ContributorsChart({ contributors }: Props) {
-  const svgRef = useRef<SVGSVGElement>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const [hover, setHover] = useState<{ c: Contributor; x: number; y: number } | null>(null);
 
-  useEffect(() => {
-    if (!svgRef.current || !containerRef.current || contributors.length === 0) return;
-
-    const container = containerRef.current;
-    const width = container.clientWidth;
-    const shown = contributors.slice(0, MAX_SHOWN);
-    const rowHeight = 36;
-    const labelWidth = 160;
-    const margin = { top: 8, right: 20, bottom: 8, left: labelWidth };
-    const innerWidth = width - margin.left - margin.right;
-    const height = shown.length * rowHeight + margin.top + margin.bottom;
-
-    const svg = d3.select(svgRef.current);
-    svg.selectAll('*').remove();
-    svg.attr('width', width).attr('height', height);
-
-    const g = svg.append('g').attr('transform', `translate(${margin.left},${margin.top})`);
-
-    const maxTotal = d3.max(shown, (d) => d.additions + d.deletions) ?? 1;
-
-    const xScale = d3.scaleLinear().domain([0, maxTotal]).range([0, innerWidth]);
-
-    // Row groups
-    const row = g
-      .selectAll<SVGGElement, Contributor>('g.row')
-      .data(shown)
-      .join('g')
-      .attr('class', 'row')
-      .attr('transform', (_d, i) => `translate(0,${i * rowHeight})`);
-
-    // Additions bar
-    row
-      .append('rect')
-      .attr('x', 0)
-      .attr('y', 8)
-      .attr('height', rowHeight - 16)
-      .attr('width', (d) => xScale(d.additions))
-      .attr('fill', '#3fb950')
-      .attr('fill-opacity', 0.7)
-      .attr('rx', 2);
-
-    // Deletions bar (stacked)
-    row
-      .append('rect')
-      .attr('x', (d) => xScale(d.additions))
-      .attr('y', 8)
-      .attr('height', rowHeight - 16)
-      .attr('width', (d) => xScale(d.deletions))
-      .attr('fill', '#f85149')
-      .attr('fill-opacity', 0.7)
-      .attr('rx', 2);
-
-    // Total label at end of bar
-    row
-      .append('text')
-      .attr('x', (d) => xScale(d.additions + d.deletions) + 6)
-      .attr('y', rowHeight / 2 + 4)
-      .attr('fill', '#8b949e')
-      .attr('font-size', '0.75rem')
-      .text((d) => `±${(d.additions + d.deletions).toLocaleString()}`);
-
-    // Author labels (left side)
-    const labelG = svg
-      .selectAll<SVGGElement, Contributor>('g.label')
-      .data(shown)
-      .join('g')
-      .attr('class', 'label')
-      .attr('transform', (_d, i) => `translate(0,${margin.top + i * rowHeight})`);
-
-    labelG
-      .append('text')
-      .attr('x', labelWidth - 8)
-      .attr('y', rowHeight / 2 + 4)
-      .attr('text-anchor', 'end')
-      .attr('fill', '#dfe2eb')
-      .attr('font-size', '0.8125rem')
-      .text((d) => {
-        const name = d.login ?? d.name ?? 'unknown';
-        return name.length > 18 ? name.slice(0, 16) + '…' : name;
-      });
-
-    // Tooltip
-    const tooltip = d3
-      .select(container)
-      .append('div')
-      .style('position', 'absolute')
-      .style('background', '#161b22')
-      .style('border', '1px solid #30363d')
-      .style('border-radius', '6px')
-      .style('padding', '8px 12px')
-      .style('font-size', '0.8125rem')
-      .style('color', '#dfe2eb')
-      .style('pointer-events', 'none')
-      .style('opacity', '0')
-      .style('z-index', '10');
-
-    row
-      .on('mousemove', (event: MouseEvent, d) => {
-        tooltip
-          .style('opacity', '1')
-          .style('left', `${event.offsetX + 12}px`)
-          .style('top', `${event.offsetY - 8}px`)
-          .html(
-            `<div style="font-weight:600;margin-bottom:4px">${escapeHtml(d.login ?? d.name ?? 'unknown')}</div>` +
-            `<div style="color:#3fb950">+${d.additions.toLocaleString()} additions</div>` +
-            `<div style="color:#f85149">-${d.deletions.toLocaleString()} deletions</div>` +
-            `<div style="color:#8b949e">${d.commitCount} commit${d.commitCount !== 1 ? 's' : ''}</div>`
-          );
-      })
-      .on('mouseleave', () => tooltip.style('opacity', '0'));
-
-    return () => {
-      tooltip.remove();
-    };
-  }, [contributors]);
+  if (contributors.length === 0) {
+    return (
+      <div style={{ padding: '2rem', textAlign: 'center', color: 'var(--text-muted)' }}>
+        No contributor data available
+      </div>
+    );
+  }
 
   const shown = contributors.slice(0, MAX_SHOWN);
   const others = contributors.length - shown.length;
+  const maxTotal = Math.max(1, ...shown.map((d) => d.additions + d.deletions));
 
   return (
-    <div>
-      <div ref={containerRef} style={{ position: 'relative', width: '100%' }}>
-        <svg ref={svgRef} style={{ display: 'block' }} />
-        {contributors.length === 0 && (
-          <div style={{ padding: '2rem', textAlign: 'center', color: '#8b949e' }}>
-            No contributor data available
-          </div>
-        )}
+    <div style={{ position: 'relative' }} onMouseLeave={() => setHover(null)}>
+      <div className="gx-legend" style={{ marginBottom: '0.75rem' }}>
+        <span><i className="gx-swatch" style={{ background: 'var(--success-fg)' }} />Additions</span>
+        <span><i className="gx-swatch" style={{ background: 'var(--danger-fg)' }} />Deletions</span>
+        <span style={{ marginLeft: 'auto' }}>Top {shown.length} by lines changed</span>
       </div>
+
+      <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+        {shown.map((d, i) => {
+          const name = d.login ?? d.name ?? 'unknown';
+          const total = d.additions + d.deletions;
+          const addW = (d.additions / maxTotal) * 100;
+          const delW = (d.deletions / maxTotal) * 100;
+          return (
+            <li
+              key={`${name}-${i}`}
+              onMouseMove={(e) => {
+                const host = e.currentTarget.parentElement!.parentElement!.getBoundingClientRect();
+                setHover({ c: d, x: e.clientX - host.left, y: e.clientY - host.top });
+              }}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '28px minmax(120px, 200px) 1fr auto',
+                alignItems: 'center',
+                gap: '0.75rem',
+                padding: '0.5rem 0.25rem',
+                borderTop: i > 0 ? '1px solid var(--border-secondary)' : 'none',
+                fontSize: 13,
+              }}
+            >
+              <span style={{ color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums', textAlign: 'right', fontSize: 12 }}>
+                {i + 1}
+              </span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', minWidth: 0 }}>
+                {d.avatarUrl ? (
+                  <img src={d.avatarUrl} alt="" width={24} height={24} className="gx-avatar" />
+                ) : (
+                  <span className="gx-avatar" style={{ width: 24, height: 24, display: 'inline-block' }} />
+                )}
+                <span
+                  title={name}
+                  style={{ color: 'var(--text-primary)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                >
+                  {name}
+                </span>
+              </span>
+              <span
+                style={{ display: 'flex', gap: 2, height: 10, borderRadius: 5, overflow: 'hidden', background: 'var(--border-secondary)' }}
+                aria-label={`${d.additions} additions, ${d.deletions} deletions`}
+              >
+                {d.additions > 0 && <span style={{ width: `${addW}%`, background: 'var(--success-fg)' }} />}
+                {d.deletions > 0 && <span style={{ width: `${delW}%`, background: 'var(--danger-fg)' }} />}
+              </span>
+              <span style={{ display: 'flex', gap: '0.75rem', justifyContent: 'flex-end', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', minWidth: 230 }}>
+                <span style={{ color: 'var(--success-fg)', minWidth: 70, textAlign: 'right' }}>+{d.additions.toLocaleString()}</span>
+                <span style={{ color: 'var(--danger-fg)', minWidth: 70, textAlign: 'right' }}>-{d.deletions.toLocaleString()}</span>
+                <span style={{ color: 'var(--text-muted)', minWidth: 70, textAlign: 'right' }} title={`±${total.toLocaleString()} lines`}>
+                  {d.commitCount.toLocaleString()} commit{d.commitCount !== 1 ? 's' : ''}
+                </span>
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+
       {others > 0 && (
-        <div style={{ padding: '0.5rem 0', color: '#8b949e', fontSize: '0.8125rem', textAlign: 'center' }}>
+        <div style={{ padding: '0.75rem 0 0', color: 'var(--text-muted)', fontSize: 13, textAlign: 'center' }}>
           + {others} other contributor{others !== 1 ? 's' : ''} (not shown)
         </div>
       )}
-      <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem', fontSize: '0.8125rem', color: '#8b949e' }}>
-        <span>
-          <span style={{ display: 'inline-block', width: 12, height: 12, background: '#3fb950', borderRadius: 2, marginRight: 4, verticalAlign: 'middle' }} />
-          Additions
-        </span>
-        <span>
-          <span style={{ display: 'inline-block', width: 12, height: 12, background: '#f85149', borderRadius: 2, marginRight: 4, verticalAlign: 'middle' }} />
-          Deletions
-        </span>
-      </div>
+
+      {hover && (
+        <div className="gx-tooltip" style={{ opacity: 1, left: hover.x + 12, top: hover.y + 12 }}>
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>{hover.c.login ?? hover.c.name ?? 'unknown'}</div>
+          <div style={{ color: 'var(--success-fg)' }}>+{hover.c.additions.toLocaleString()} additions</div>
+          <div style={{ color: 'var(--danger-fg)' }}>-{hover.c.deletions.toLocaleString()} deletions</div>
+          <div style={{ color: 'var(--text-muted)' }}>
+            {hover.c.commitCount} commit{hover.c.commitCount !== 1 ? 's' : ''}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

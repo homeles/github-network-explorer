@@ -7,6 +7,8 @@ import { api } from '../lib/api.js';
 import type { UserRepo, UserOrg } from '../lib/api.js';
 import { DateRangeProvider } from '../contexts/DateRangeContext.js';
 import { RateLimitIndicator } from '../components/RateLimitIndicator.js';
+import Icon from '../components/Icon.js';
+import type { IconName } from '../lib/octicons.js';
 
 export default function AppLayout() {
   const { isAuthenticated, user, isLoading } = useAuth();
@@ -199,8 +201,21 @@ export default function AppLayout() {
             flexShrink: 0,
           }}
         >
-          <span style={{ fontSize: 20 }}>⬡</span>
-          <span style={{ color: '#dfe2eb' }}>Network Explorer</span>
+          <span
+            style={{
+              width: 26,
+              height: 26,
+              borderRadius: 7,
+              background: 'linear-gradient(135deg, #58a6ff 0%, #ab7df8 100%)',
+              color: '#fff',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Icon name="repo-forked" size={16} />
+          </span>
+          <span style={{ color: 'var(--text-primary)' }}>Network Explorer</span>
         </Link>
 
         {/* Divider */}
@@ -477,8 +492,13 @@ export default function AppLayout() {
                           currentFullName === repo.full_name ? '#1f2937' : 'transparent';
                       }}
                     >
-                      <span style={{ fontWeight: 500 }}>
-                        {repo.private ? '🔒 ' : ''}
+                      <span style={{ fontWeight: 500, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                        <Icon
+                          name={repo.private ? 'lock' : 'repo'}
+                          size={14}
+                          color="var(--text-muted)"
+                          title={repo.private ? 'Private' : undefined}
+                        />
                         {repo.name}
                       </span>
                       {repo.description && (
@@ -588,6 +608,7 @@ export default function AppLayout() {
               display: 'flex',
               alignItems: 'center',
               gap: '0.75rem',
+              flexShrink: 0,
             }}
           >
             <img
@@ -600,30 +621,21 @@ export default function AppLayout() {
                 border: '2px solid #30363d',
               }}
             />
-            <span style={{ color: '#c0c7d4', fontSize: '0.875rem' }}>
+            <span
+              className="gx-hide-narrow"
+              style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', whiteSpace: 'nowrap' }}
+            >
               {user.login}
             </span>
             <button
+              type="button"
+              className="gx-btn gx-btn-muted gx-signout"
+              data-size="sm"
               onClick={() => void handleLogout()}
-              style={{
-                background: 'transparent',
-                border: '1px solid #30363d',
-                borderRadius: 6,
-                color: '#8b949e',
-                padding: '0.25rem 0.625rem',
-                fontSize: '0.8125rem',
-                cursor: 'pointer',
-              }}
-              onMouseOver={(e) => {
-                (e.currentTarget as HTMLButtonElement).style.color = '#f85149';
-                (e.currentTarget as HTMLButtonElement).style.borderColor = '#f85149';
-              }}
-              onMouseOut={(e) => {
-                (e.currentTarget as HTMLButtonElement).style.color = '#8b949e';
-                (e.currentTarget as HTMLButtonElement).style.borderColor = '#30363d';
-              }}
+              title="Sign out"
             >
-              Sign out
+              <Icon name="sign-out" size={16} />
+              <span className="gx-hide-narrow">Sign out</span>
             </button>
           </div>
         )}
@@ -641,13 +653,13 @@ export default function AppLayout() {
             flexDirection: 'column',
             alignItems: 'center',
             padding: '0.75rem 0',
-            gap: '0.25rem',
+            gap: '0.375rem',
             flexShrink: 0,
           }}
         >
           {[
             {
-              icon: '⬡',
+              icon: 'git-commit' as IconName,
               label: 'Commit Graph',
               active: isOnGraphPage,
               href: currentFullName
@@ -655,7 +667,7 @@ export default function AppLayout() {
                 : '/app',
             },
             {
-              icon: '🔀',
+              icon: 'git-merge' as IconName,
               label: 'Network Graph',
               active: isOnNetworkPage,
               href: currentFullName
@@ -663,7 +675,7 @@ export default function AppLayout() {
                 : '/app',
             },
             {
-              icon: '📋',
+              icon: 'git-pull-request' as IconName,
               label: 'Pull Requests',
               active: isOnPullsPage,
               href: currentFullName
@@ -671,7 +683,7 @@ export default function AppLayout() {
                 : '/app',
             },
             {
-              icon: '🏷️',
+              icon: 'git-branch' as IconName,
               label: 'Branches',
               active: isOnBranchesPage,
               href: currentFullName
@@ -679,7 +691,7 @@ export default function AppLayout() {
                 : '/app',
             },
             {
-              icon: '📈',
+              icon: 'pulse' as IconName,
               label: 'Code Frequency',
               active: isOnCodeFrequencyPage,
               href: currentFullName
@@ -687,7 +699,7 @@ export default function AppLayout() {
                 : '/app',
             },
             {
-              icon: '⚙️',
+              icon: 'gear' as IconName,
               label: 'Settings',
               active: isOnSettingsPage,
               href: currentFullName
@@ -698,22 +710,12 @@ export default function AppLayout() {
             <Link
               key={item.label}
               to={item.href}
-              title={item.label}
-              style={{
-                width: 40,
-                height: 40,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRadius: 8,
-                textDecoration: 'none',
-                fontSize: '1.125rem',
-                background: item.active ? 'rgba(88,166,255,0.15)' : 'transparent',
-                color: item.active ? '#58a6ff' : '#8b949e',
-                transition: 'background 0.15s, color 0.15s',
-              }}
+              aria-label={item.label}
+              aria-current={item.active ? 'page' : undefined}
+              className="gx-nav-item"
             >
-              {item.icon}
+              <Icon name={item.icon} size={20} />
+              <span className="gx-nav-tip" aria-hidden="true">{item.label}</span>
             </Link>
           ))}
         </nav>

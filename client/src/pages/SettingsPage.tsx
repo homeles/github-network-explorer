@@ -1,279 +1,101 @@
 import { useSettings } from '../hooks/useSettings.js';
+import Icon from '../components/Icon.js';
+import type { IconName } from '../lib/octicons.js';
+import { Segmented } from '../components/ui.js';
 
 const APP_VERSION = '0.1.0';
+const SOURCE_URL = 'https://github.com/homeles/github-network-explorer';
+
+function Section({ icon, title, children }: { icon: IconName; title: string; children: React.ReactNode }) {
+  return (
+    <section style={{ marginBottom: '1.75rem' }}>
+      <h2 className="gx-section-title" style={{ display: 'flex', alignItems: 'center', gap: '0.375rem' }}>
+        <Icon name={icon} size={14} />
+        {title}
+      </h2>
+      <div className="gx-box" style={{ background: 'var(--bg-tertiary)', borderColor: 'var(--border-secondary)' }}>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function Setting({ name, description, children }: { name: string; description?: string; children: React.ReactNode }) {
+  return (
+    <div className="gx-setting">
+      <div style={{ minWidth: 0 }}>
+        <div className="gx-setting-name">{name}</div>
+        {description && <div className="gx-setting-desc">{description}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
 
 export default function SettingsPage() {
   const { settings, updateSettings } = useSettings();
 
   return (
-    <div
-      style={{
-        height: '100%',
-        overflow: 'auto',
-        background: '#0d1117',
-        padding: '1.5rem',
-      }}
-    >
-      <div style={{ maxWidth: 640, margin: '0 auto' }}>
-        <h1
-          style={{
-            color: '#dfe2eb',
-            fontSize: '1.25rem',
-            fontWeight: 700,
-            margin: '0 0 1.5rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '0.5rem',
-          }}
-        >
-          <span>⚙️</span> Settings
-        </h1>
-
-        {/* Theme section */}
-        <section style={{ marginBottom: '1.5rem' }}>
-          <h2
-            style={{
-              color: '#8b949e',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              margin: '0 0 0.75rem',
-            }}
-          >
-            Appearance
-          </h2>
-          <div
-            style={{
-              background: '#161b22',
-              border: '1px solid #30363d',
-              borderRadius: 8,
-              overflow: 'hidden',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                padding: '0.875rem 1rem',
-                justifyContent: 'space-between',
-              }}
-            >
-              <div>
-                <div style={{ color: '#dfe2eb', fontSize: '0.9375rem', fontWeight: 500 }}>
-                  Theme
-                </div>
-                <div style={{ color: '#8b949e', fontSize: '0.8125rem', marginTop: 2 }}>
-                  Visual style of the application
-                </div>
-              </div>
-              <span
-                style={{
-                  background: '#0d1117',
-                  border: '1px solid #30363d',
-                  borderRadius: 6,
-                  color: '#8b949e',
-                  padding: '0.25rem 0.75rem',
-                  fontSize: '0.875rem',
-                  cursor: 'not-allowed',
-                }}
-              >
-                GitGraph Obsidian
-              </span>
-            </div>
+    <div style={{ height: '100%', overflow: 'auto', background: 'var(--bg-primary)', padding: '2rem 1.5rem' }}>
+      <div style={{ maxWidth: 720, margin: '0 auto' }}>
+        <header style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '1.75rem' }}>
+          <span className="gx-header-icon" style={{ width: 40, height: 40 }}>
+            <Icon name="gear" size={20} />
+          </span>
+          <div>
+            <h1 style={{ margin: 0, fontSize: 20, fontWeight: 600, color: 'var(--text-primary)' }}>Settings</h1>
+            <p style={{ margin: '2px 0 0', fontSize: 13, color: 'var(--text-muted)' }}>
+              Saved in this browser only.
+            </p>
           </div>
-        </section>
+        </header>
 
-        {/* Graph settings */}
-        <section style={{ marginBottom: '1.5rem' }}>
-          <h2
-            style={{
-              color: '#8b949e',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              margin: '0 0 0.75rem',
-            }}
-          >
-            Graph
-          </h2>
-          <div
-            style={{
-              background: '#161b22',
-              border: '1px solid #30363d',
-              borderRadius: 8,
-              overflow: 'hidden',
-            }}
-          >
-            {/* Default page size */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                padding: '0.875rem 1rem',
-                justifyContent: 'space-between',
-                borderBottom: '1px solid #21262d',
-              }}
-            >
-              <div>
-                <div style={{ color: '#dfe2eb', fontSize: '0.9375rem', fontWeight: 500 }}>
-                  Default commits per page
-                </div>
-                <div style={{ color: '#8b949e', fontSize: '0.8125rem', marginTop: 2 }}>
-                  Number of commits to load at once
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: '0.375rem' }}>
-                {([25, 50, 100] as const).map((size) => (
-                  <button
-                    key={size}
-                    onClick={() => updateSettings({ defaultPageSize: size })}
-                    style={{
-                      background:
-                        settings.defaultPageSize === size
-                          ? 'rgba(88,166,255,0.15)'
-                          : '#0d1117',
-                      border: `1px solid ${settings.defaultPageSize === size ? '#58a6ff' : '#30363d'}`,
-                      borderRadius: 6,
-                      color:
-                        settings.defaultPageSize === size ? '#58a6ff' : '#8b949e',
-                      padding: '0.25rem 0.625rem',
-                      fontSize: '0.875rem',
-                      cursor: 'pointer',
-                      fontWeight: settings.defaultPageSize === size ? 600 : 400,
-                    }}
-                  >
-                    {size}
-                  </button>
-                ))}
-              </div>
-            </div>
+        <Section icon="paintbrush" title="Appearance">
+          <Setting name="Theme" description="Visual style of the application">
+            <span className="gx-label" data-tone="neutral" style={{ height: 28, padding: '0 0.75rem', cursor: 'not-allowed' }} title="More themes coming later">
+              <span className="gx-swatch" style={{ background: 'linear-gradient(135deg, #0d1117 50%, #58a6ff 50%)', border: '1px solid var(--border-primary)' }} />
+              GitGraph Obsidian
+            </span>
+          </Setting>
+        </Section>
 
-            {/* Show merge commits */}
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                padding: '0.875rem 1rem',
-                justifyContent: 'space-between',
-              }}
-            >
-              <div>
-                <div style={{ color: '#dfe2eb', fontSize: '0.9375rem', fontWeight: 500 }}>
-                  Show merge commits
-                </div>
-                <div style={{ color: '#8b949e', fontSize: '0.8125rem', marginTop: 2 }}>
-                  Display merge commits in the graph
-                </div>
-              </div>
-              <button
-                role="switch"
-                aria-checked={settings.showMergeCommits}
-                onClick={() =>
-                  updateSettings({ showMergeCommits: !settings.showMergeCommits })
-                }
-                style={{
-                  width: 44,
-                  height: 24,
-                  borderRadius: 12,
-                  border: 'none',
-                  background: settings.showMergeCommits ? '#238636' : '#30363d',
-                  cursor: 'pointer',
-                  position: 'relative',
-                  transition: 'background 0.2s',
-                  flexShrink: 0,
-                }}
-              >
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: 3,
-                    left: settings.showMergeCommits ? 23 : 3,
-                    width: 18,
-                    height: 18,
-                    borderRadius: '50%',
-                    background: '#fff',
-                    transition: 'left 0.2s',
-                  }}
-                />
-              </button>
-            </div>
-          </div>
-        </section>
+        <Section icon="git-commit" title="Graph">
+          <Setting name="Default commits per page" description="Number of commits to load at once">
+            <Segmented<25 | 50 | 100>
+              label="Default commits per page"
+              value={settings.defaultPageSize}
+              onChange={(size) => updateSettings({ defaultPageSize: size })}
+              options={[
+                { value: 25, label: '25' },
+                { value: 50, label: '50' },
+                { value: 100, label: '100' },
+              ]}
+            />
+          </Setting>
+          <Setting name="Show merge commits" description="Display merge commits in the graph">
+            <button
+              type="button"
+              role="switch"
+              className="gx-switch"
+              aria-label="Show merge commits"
+              aria-checked={settings.showMergeCommits}
+              onClick={() => updateSettings({ showMergeCommits: !settings.showMergeCommits })}
+            />
+          </Setting>
+        </Section>
 
-        {/* About section */}
-        <section>
-          <h2
-            style={{
-              color: '#8b949e',
-              fontSize: '0.75rem',
-              fontWeight: 600,
-              textTransform: 'uppercase',
-              letterSpacing: '0.05em',
-              margin: '0 0 0.75rem',
-            }}
-          >
-            About
-          </h2>
-          <div
-            style={{
-              background: '#161b22',
-              border: '1px solid #30363d',
-              borderRadius: 8,
-              overflow: 'hidden',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                padding: '0.875rem 1rem',
-                justifyContent: 'space-between',
-                borderBottom: '1px solid #21262d',
-              }}
-            >
-              <span style={{ color: '#8b949e', fontSize: '0.875rem' }}>Version</span>
-              <span
-                style={{
-                  color: '#8b949e',
-                  fontSize: '0.875rem',
-                  fontFamily: 'monospace',
-                }}
-              >
-                v{APP_VERSION}
-              </span>
-            </div>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                padding: '0.875rem 1rem',
-                justifyContent: 'space-between',
-              }}
-            >
-              <span style={{ color: '#8b949e', fontSize: '0.875rem' }}>Source</span>
-              <a
-                href="https://github.com/homeles/gne"
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{
-                  color: '#58a6ff',
-                  fontSize: '0.875rem',
-                  textDecoration: 'none',
-                }}
-                onMouseOver={(e) => {
-                  (e.currentTarget as HTMLAnchorElement).style.textDecoration = 'underline';
-                }}
-                onMouseOut={(e) => {
-                  (e.currentTarget as HTMLAnchorElement).style.textDecoration = 'none';
-                }}
-              >
-                github.com/homeles/gne ↗
-              </a>
-            </div>
-          </div>
-        </section>
+        <Section icon="info" title="About">
+          <Setting name="Version">
+            <span className="gx-chip" data-tone="neutral">v{APP_VERSION}</span>
+          </Setting>
+          <Setting name="Source">
+            <a href={SOURCE_URL} target="_blank" rel="noopener noreferrer" className="gx-link" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', fontSize: 14 }}>
+              <Icon name="mark-github" size={16} />
+              homeles/github-network-explorer
+              <Icon name="link-external" size={12} />
+            </a>
+          </Setting>
+        </Section>
       </div>
     </div>
   );

@@ -9,6 +9,7 @@ on:
       - 'client/src/lib/network-dag.ts'
       - 'client/src/lib/html.ts'
       - 'client/src/lib/graph-theme.ts'
+      - 'client/src/lib/octicons.ts'
       - 'client/src/hooks/useSettings.ts'
       - 'client/src/index.css'
   workflow_dispatch:
@@ -42,6 +43,7 @@ jobs:
             ContributorsChart.tsx
             DirectoryTreemap.tsx
             GraphVisualization.tsx
+            Icon.tsx
             NetworkGraphVisualization.tsx
             TopFilesTable.tsx
           )
@@ -53,7 +55,7 @@ jobs:
           done
 
           # Shared lib files (no import changes needed)
-          for file in dag.ts network-dag.ts html.ts graph-theme.ts; do
+          for file in dag.ts network-dag.ts html.ts graph-theme.ts octicons.ts; do
             if [ -f "main/client/src/lib/$file" ]; then
               cp "main/client/src/lib/$file" "demo/src/lib/$file"
             fi
